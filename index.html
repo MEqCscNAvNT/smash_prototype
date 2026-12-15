@@ -1,4 +1,4 @@
-<!DOCTYPE html> 
+<!DOCTYPE html>
 <html lang="ja">
 <head>
   <meta charset="UTF-8" />
@@ -205,48 +205,50 @@
   <!-- Dynamic Bottom Smash-Style HUD (Ultra-slim on mobile so stage stays unobstructed) -->
   <div id="hud-container" class="hidden fixed bottom-1.5 sm:bottom-3 left-0 right-0 z-20 flex items-end justify-center gap-1.5 sm:gap-4 px-2 pointer-events-none"></div>
 
-  <!-- Mobile / Touch Virtual Analog Stick + Flick Smash & Up-B Controls -->
+  <!-- Mobile / Touch Virtual Analog Stick + Dedicated Smash (強) & Normal (弱) Controls -->
   <div id="touch-controls" class="hidden fixed inset-x-0 bottom-0 z-20 flex items-end justify-between px-2 pb-2 pointer-events-none">
     <!-- Left Virtual Analog Stick Zone -->
     <div id="vstick-zone" class="relative w-36 h-36 sm:w-44 sm:h-44 flex items-center justify-center pointer-events-auto">
       <div id="vstick-base" class="relative w-28 h-28 rounded-full bg-slate-900/45 border-2 border-cyan-400/45 backdrop-blur-sm flex items-center justify-center shadow-lg">
-        <!-- Subtle directional ticks -->
         <span class="absolute top-1.5 text-[9px] text-cyan-300/60 font-black">▲</span>
         <span class="absolute bottom-1.5 text-[9px] text-cyan-300/60 font-black">▼</span>
         <span class="absolute left-2 text-[9px] text-cyan-300/60 font-black">◀</span>
         <span class="absolute right-2 text-[9px] text-cyan-300/60 font-black">▶</span>
-        <!-- Movable Thumb Puck -->
         <div id="vstick-knob" class="w-12 h-12 rounded-full bg-gradient-to-br from-cyan-400/80 to-blue-500/80 border-2 border-white/90 shadow-[0_0_16px_rgba(34,211,238,0.75)] transition-transform duration-75"></div>
       </div>
     </div>
 
-    <!-- Right Action Cluster (Guard, Grab, Special X, Up-B Recovery, Attack/Flick-Smash Z) -->
-    <div class="flex items-end gap-2 pointer-events-auto pr-1 pb-1">
-      <!-- Left sub-column: GRAB & GUARD -->
-      <div class="flex flex-col gap-2">
-        <button id="vbtn-grab" class="w-12 h-11 rounded-full bg-purple-700/75 active:bg-purple-500 border-2 border-purple-300/70 font-black text-[10px] tracking-tight shadow-lg backdrop-blur-sm">
+    <!-- Right Action Cluster: Grab/Guard + Up-B/Special + Dedicated Smash (強) & Normal (弱) -->
+    <div class="flex items-end gap-1.5 sm:gap-2 pointer-events-auto pr-1 pb-1">
+      <!-- Column 1: GRAB & GUARD -->
+      <div class="flex flex-col gap-1.5">
+        <button id="vbtn-grab" class="w-11 h-11 rounded-full bg-purple-700/80 active:bg-purple-500 border-2 border-purple-300/75 font-black text-[10px] tracking-tight shadow-lg backdrop-blur-sm">
           GRAB
         </button>
-        <button id="vbtn-shield" class="w-12 h-12 rounded-full bg-sky-700/75 active:bg-sky-500 border-2 border-sky-300/70 font-black text-[10px] tracking-tight shadow-lg backdrop-blur-sm">
+        <button id="vbtn-shield" class="w-11 h-12 rounded-full bg-sky-700/80 active:bg-sky-500 border-2 border-sky-300/75 font-black text-[10px] tracking-tight shadow-lg backdrop-blur-sm">
           GUARD
         </button>
       </div>
 
-      <!-- Middle sub-column: UP-B shortcut & Neutral-B (X) -->
-      <div class="flex flex-col gap-2">
-        <button id="vbtn-upb" class="w-13 h-12 px-2 rounded-full bg-teal-600/80 active:bg-teal-400 border-2 border-teal-200/80 font-black text-[11px] shadow-lg backdrop-blur-sm">
+      <!-- Column 2: UP-B shortcut & Neutral-B (X) -->
+      <div class="flex flex-col gap-1.5">
+        <button id="vbtn-upb" class="w-12 h-11 rounded-full bg-teal-600/85 active:bg-teal-400 border-2 border-teal-200/85 font-black text-[10px] shadow-lg backdrop-blur-sm">
           ↑B 復帰
         </button>
-        <button id="vbtn-special" class="w-14 h-14 rounded-full bg-emerald-600/80 active:bg-emerald-400 border-2 border-emerald-200/80 font-black text-xs shadow-lg backdrop-blur-sm">
-          X (B)
+        <button id="vbtn-special" class="w-12 h-12 rounded-full bg-emerald-600/85 active:bg-emerald-400 border-2 border-emerald-200/85 font-black text-xs shadow-lg backdrop-blur-sm">
+          X (特)
         </button>
       </div>
 
-      <!-- Primary Attack / Flick-Smash Button (Z / A) -->
-      <div class="flex flex-col items-center">
-        <button id="vbtn-attack" class="relative w-16 h-16 sm:w-18 sm:h-18 rounded-full bg-amber-500/85 active:bg-amber-400 border-2 border-amber-100/90 font-black text-sm shadow-xl backdrop-blur-sm flex flex-col items-center justify-center leading-tight">
-          <span>Z (A)</span>
-          <span class="text-[8px] font-bold text-amber-100/90">弾きスマッシュ</span>
+      <!-- Column 3: Dedicated SMASH (強) & NORMAL ATTACK (弱) -->
+      <div class="flex flex-col gap-1.5">
+        <button id="vbtn-smash" class="w-14 h-13 py-1.5 rounded-full bg-gradient-to-br from-orange-500/90 to-rose-600/90 active:from-orange-400 active:to-rose-500 border-2 border-orange-200/90 font-black text-xs shadow-xl backdrop-blur-sm flex flex-col items-center justify-center leading-none">
+          <span>S (強)</span>
+          <span class="text-[8px] font-bold text-orange-100 mt-0.5">スマッシュ</span>
+        </button>
+        <button id="vbtn-attack" class="w-14 h-14 rounded-full bg-amber-500/90 active:bg-amber-400 border-2 border-amber-100/90 font-black text-sm shadow-xl backdrop-blur-sm flex flex-col items-center justify-center leading-none">
+          <span>Z (弱)</span>
+          <span class="text-[8px] font-bold text-amber-100 mt-0.5">通常攻撃</span>
         </button>
       </div>
     </div>
@@ -281,7 +283,7 @@
         <div class="text-slate-400">ジャンプ / すり抜け</div>
         <div class="font-bold text-slate-100">↑・↓ / スティック上下弾き</div>
         <div class="text-slate-400">通常 / スマッシュ強攻撃</div>
-        <div class="font-bold text-amber-300">Z (方向2回+Z / Zボタン弾き)</div>
+        <div class="font-bold text-amber-300">Z (方向2回+Z / スマホはS強ボタン)</div>
         <div class="text-slate-400">飛び道具 / 飛翔技(復帰)</div>
         <div class="font-bold text-emerald-300">X / ↑+X (スマホは↑Bボタン)</div>
         <div class="text-slate-400">ガード / つかみ投げ</div>

@@ -35,12 +35,11 @@ let lastStocksCache = {};
 // 2. THREE.JS SCENE, LIGHTING & DYNAMIC STAGE BUILDER
 // -----------------------------------------------------------------------------
 const isTouchDevice =
-  ('ontouchstart' in window) ||
-  (navigator.maxTouchPoints > 0) ||
-  (window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+  !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches && window.matchMedia('(hover: none)').matches) ||
+  (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent));
 
 function isCompactHUD() {
-  return isTouchDevice || window.innerHeight <= 540 || window.innerWidth <= 920;
+  return isTouchDevice || window.innerHeight <= 540;
 }
 
 const canvas = document.getElementById('game-canvas');
@@ -1340,84 +1339,7 @@ window.addEventListener('mouseup', () => {
   }
 });
 
-// Right-side Action Buttons: Z/A (Tap = Tilt/Aerial, Flick = Smash!), X/B, Up-B, Guard, Grab
-const vbtnAttack = document.getElementById('vbtn-attack');
-const atkTouch = { id: null, startX: 0, startY: 0, fired: false };
-
-function fireMobileAttack(smashDir = null) {
-  const localF = getLocalFighter();
-  if (!localF) return;
-  if (smashDir) {
-    localF.input.smashDir = smashDir;
-  } else if (tapTracker.activeSmashDir && performance.now() <= tapTracker.smashExpireTime) {
-    localF.input.smashDir = tapTracker.activeSmashDir;
-    tapTracker.activeSmashDir = null;
-  }
-  localF.input.attackPressed = true;
-}
-
-vbtnAttack.addEventListener('touchstart', (ev) => {
-  ev.preventDefault();
-  sfx.init();
-  if (atkTouch.id !== null) return;
-  const t = ev.changedTouches[0];
-  atkTouch.id = t.identifier;
-  atkTouch.startX = t.clientX;
-  atkTouch.startY = t.clientY;
-  atkTouch.fired = false;
-}, { passive: false });
-
-vbtnAttack.addEventListener('touchmove', (ev) => {
-  ev.preventDefault();
-  if (atkTouch.fired) return;
-  for (let i = 0; i < ev.changedTouches.length; i++) {
-    const t = ev.changedTouches[i];
-    if (t.identifier === atkTouch.id) {
-      const dx = t.clientX - atkTouch.startX;
-      const dy = t.clientY - atkTouch.startY;
-      if (Math.hypot(dx, dy) >= 18) {
-        atkTouch.fired = true;
-        const dir = Math.abs(dx) >= Math.abs(dy)
-          ? (dx > 0 ? 'right' : 'left')
-          : (dy > 0 ? 'down' : 'up');
-        fireMobileAttack(dir);
-      }
-      break;
-    }
-  }
-}, { passive: false });
-
-const endAttackTouch = (ev) => {
-  for (let i = 0; i < ev.changedTouches.length; i++) {
-    const t = ev.changedTouches[i];
-    if (t.identifier === atkTouch.id) {
-      ev.preventDefault();
-      if (!atkTouch.fired) {
-        const dx = t.clientX - atkTouch.startX;
-        const dy = t.clientY - atkTouch.startY;
-        if (Math.hypot(dx, dy) >= 18) {
-          const dir = Math.abs(dx) >= Math.abs(dy)
-            ? (dx > 0 ? 'right' : 'left')
-            : (dy > 0 ? 'down' : 'up');
-          fireMobileAttack(dir);
-        } else {
-          fireMobileAttack(null);
-        }
-      }
-      atkTouch.id = null;
-      atkTouch.fired = false;
-      break;
-    }
-  }
-};
-vbtnAttack.addEventListener('touchend', endAttackTouch, { passive: false });
-vbtnAttack.addEventListener('touchcancel', endAttackTouch, { passive: false });
-vbtnAttack.addEventListener('mousedown', (ev) => {
-  ev.preventDefault();
-  sfx.init();
-  fireMobileAttack(null);
-});
-
+// Right-side Action Buttons: Z (弱), S (強スマッシュ), X (特), Up-B, Guard, Grab
 function bindSimpleActionBtn(el, onPress, onRelease = null) {
   let activeTouchId = null;
   el.addEventListener('touchstart', (ev) => {
@@ -1451,6 +1373,35 @@ function bindSimpleActionBtn(el, onPress, onRelease = null) {
     el.addEventListener('mouseleave', () => { onRelease(); });
   }
 }
+
+bindSimpleActionBtn(document.getElementById('vbtn-attack'), () => {
+  const localF = getLocalFighter();
+  if (!localF) return;
+  if (tapTracker.activeSmashDir && performance.now() <= tapTracker.smashExpireTime) {
+    localF.input.smashDir = tapTracker.activeSmashDir;
+    tapTracker.activeSmashDir = null;
+  }
+  localF.input.attackPressed = true;
+});
+
+bindSimpleActionBtn(document.getElementById('vbtn-smash'), () => {
+  const localF = getLocalFighter();
+  if (!localF) return;
+  let dir = null;
+  if (virtualHeld.up || keysDown['ArrowUp'] || keysDown['KeyW']) {
+    dir = 'up';
+  } else if (virtualHeld.down || keysDown['ArrowDown'] || keysDown['KeyS']) {
+    dir = 'down';
+  } else if (virtualHeld.left || keysDown['ArrowLeft'] || keysDown['KeyA']) {
+    dir = 'left';
+  } else if (virtualHeld.right || keysDown['ArrowRight'] || keysDown['KeyD']) {
+    dir = 'right';
+  } else {
+    dir = localF.facing === -1 ? 'left' : 'right';
+  }
+  localF.input.smashDir = dir;
+  localF.input.attackPressed = true;
+});
 
 bindSimpleActionBtn(document.getElementById('vbtn-special'), () => {
   const localF = getLocalFighter();
