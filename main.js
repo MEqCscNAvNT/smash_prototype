@@ -34,9 +34,18 @@ let lastStocksCache = {};
 // -----------------------------------------------------------------------------
 // 2. THREE.JS SCENE, LIGHTING & DYNAMIC STAGE BUILDER
 // -----------------------------------------------------------------------------
+const isTouchDevice =
+  ('ontouchstart' in window) ||
+  (navigator.maxTouchPoints > 0) ||
+  (window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+
+function isCompactHUD() {
+  return isTouchDevice || window.innerHeight <= 540 || window.innerWidth <= 920;
+}
+
 const canvas = document.getElementById('game-canvas');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, isTouchDevice ? 1.5 : 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -54,8 +63,9 @@ scene.add(hemiLight);
 const dirLight = new THREE.DirectionalLight(0xffffff, 1.15);
 dirLight.position.set(8, 18, 14);
 dirLight.castShadow = true;
-dirLight.shadow.mapSize.width = 2048;
-dirLight.shadow.mapSize.height = 2048;
+const shadowRes = isTouchDevice ? 1024 : 2048;
+dirLight.shadow.mapSize.width = shadowRes;
+dirLight.shadow.mapSize.height = shadowRes;
 dirLight.shadow.camera.near = 2;
 dirLight.shadow.camera.far = 48;
 const shadowD = 16;
@@ -528,48 +538,96 @@ function clearFighters() {
   cpuControllers = [];
 }
 
+let lastHudCompactMode = null;
+
 function buildDynamicHUD() {
   const container = document.getElementById('hud-container');
   container.innerHTML = '';
   hudElements = {};
   lastStocksCache = {};
 
-  const compact = activeFighters.length >= 3;
-  const widthClass = compact ? 'w-32 sm:w-44 p-2 sm:p-3' : 'w-40 sm:w-52 p-3 sm:p-4';
-  const dmgSizeClass = compact ? 'text-3xl sm:text-4xl' : 'text-4xl sm:text-5xl';
+  const mobileSlim = isCompactHUD();
+  lastHudCompactMode = mobileSlim;
+  const multi = activeFighters.length >= 3;
 
-  activeFighters.forEach((f) => {
-    const theme = SLOT_THEMES[f.slotIndex];
-    const card = document.createElement('div');
-    card.id = `hud-slot-${f.slotIndex}`;
-    card.className = `relative ${widthClass} rounded-2xl bg-gradient-to-br ${theme.cardGrad} border-2 ${theme.border} shadow-2xl backdrop-blur-md transition-opacity`;
-    card.innerHTML = `
-      <div class="flex items-center justify-between gap-1 mb-0.5">
-        <span class="px-1.5 py-0.5 rounded-md ${theme.badgeBg} text-[9px] sm:text-[11px] font-black tracking-wider truncate">${f.label}</span>
-        <div id="stocks-${f.slotIndex}" class="flex items-center gap-1"></div>
-      </div>
-      <div class="text-[9px] sm:text-[10px] font-bold text-slate-300 truncate">${f.charSpec.name}</div>
-      <div class="flex items-baseline justify-end gap-0.5">
-        <span id="dmg-${f.slotIndex}" class="smash-font ${dmgSizeClass} font-black text-white drop-shadow-[0_3px_6px_rgba(0,0,0,0.9)]">0</span>
-        <span class="smash-font text-sm sm:text-lg font-bold text-slate-300">%</span>
-      </div>
-      <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden mt-1 border border-slate-700/70">
-        <div id="shield-${f.slotIndex}" class="h-full ${theme.shieldBar} transition-all duration-75" style="width: 100%"></div>
-      </div>
-      <div id="state-${f.slotIndex}" class="text-[9px] sm:text-[10px] ${theme.text} font-semibold truncate mt-0.5 text-right">READY</div>
-    `;
-    container.appendChild(card);
+  if (mobileSlim) {
+    // Ultra-slim 2-row translucent HUD (~48px tall) centered between virtual controls
+    const widthClass = multi ? 'w-20 px-1.5 py-1' : 'w-24 sm:w-28 px-2 py-1';
+    activeFighters.forEach((f) => {
+      const theme = SLOT_THEMES[f.slotIndex];
+      const shortTag = f.slotIndex === (netManager.isOnline() ? netManager.localSlot : 0)
+        ? `${f.slotIndex + 1}P★`
+        : `${f.slotIndex + 1}P`;
+      const card = document.createElement('div');
+      card.id = `hud-slot-${f.slotIndex}`;
+      card.className = `relative ${widthClass} rounded-xl bg-slate-950/60 border ${theme.border} shadow-lg backdrop-blur-sm transition-opacity`;
+      card.innerHTML = `
+        <div class="flex items-center justify-between gap-1">
+          <span class="px-1 py-0.2 rounded ${theme.badgeBg} text-[9px] font-black leading-tight">${shortTag}</span>
+          <div id="stocks-${f.slotIndex}" class="flex items-center gap-0.5"></div>
+        </div>
+        <div class="flex items-baseline justify-between gap-1 mt-0.5">
+          <div class="w-8 sm:w-10 h-1 bg-slate-800/90 rounded-full overflow-hidden self-center">
+            <div id="shield-${f.slotIndex}" class="h-full ${theme.shieldBar} transition-all duration-75" style="width: 100%"></div>
+          </div>
+          <div class="flex items-baseline">
+            <span id="dmg-${f.slotIndex}" class="smash-font text-xl sm:text-2xl font-black text-white leading-none drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]">0</span>
+            <span class="smash-font text-[10px] font-bold text-slate-300 ml-0.5">%</span>
+          </div>
+        </div>
+      `;
+      container.appendChild(card);
 
-    hudElements[f.slotIndex] = {
-      card,
-      dmgEl: card.querySelector(`#dmg-${f.slotIndex}`),
-      stocksEl: card.querySelector(`#stocks-${f.slotIndex}`),
-      shieldEl: card.querySelector(`#shield-${f.slotIndex}`),
-      stateEl: card.querySelector(`#state-${f.slotIndex}`),
-      theme
-    };
-    lastStocksCache[f.slotIndex] = -1;
-  });
+      hudElements[f.slotIndex] = {
+        card,
+        dmgEl: card.querySelector(`#dmg-${f.slotIndex}`),
+        stocksEl: card.querySelector(`#stocks-${f.slotIndex}`),
+        shieldEl: card.querySelector(`#shield-${f.slotIndex}`),
+        stateEl: null,
+        dotSize: 'w-2 h-2',
+        theme
+      };
+      lastStocksCache[f.slotIndex] = -1;
+    });
+  } else {
+    // Full Desktop HUD
+    const widthClass = multi ? 'w-36 lg:w-44 p-2.5' : 'w-44 lg:w-52 p-3.5';
+    const dmgSizeClass = multi ? 'text-3xl lg:text-4xl' : 'text-4xl lg:text-5xl';
+
+    activeFighters.forEach((f) => {
+      const theme = SLOT_THEMES[f.slotIndex];
+      const card = document.createElement('div');
+      card.id = `hud-slot-${f.slotIndex}`;
+      card.className = `relative ${widthClass} rounded-2xl bg-gradient-to-br ${theme.cardGrad} border-2 ${theme.border} shadow-2xl backdrop-blur-md transition-opacity`;
+      card.innerHTML = `
+        <div class="flex items-center justify-between gap-1 mb-0.5">
+          <span class="px-1.5 py-0.5 rounded-md ${theme.badgeBg} text-[10px] font-black tracking-wider truncate">${f.label}</span>
+          <div id="stocks-${f.slotIndex}" class="flex items-center gap-1"></div>
+        </div>
+        <div class="text-[10px] font-bold text-slate-300 truncate">${f.charSpec.name}</div>
+        <div class="flex items-baseline justify-end gap-0.5">
+          <span id="dmg-${f.slotIndex}" class="smash-font ${dmgSizeClass} font-black text-white drop-shadow-[0_3px_6px_rgba(0,0,0,0.9)]">0</span>
+          <span class="smash-font text-base font-bold text-slate-300">%</span>
+        </div>
+        <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden mt-1 border border-slate-700/70">
+          <div id="shield-${f.slotIndex}" class="h-full ${theme.shieldBar} transition-all duration-75" style="width: 100%"></div>
+        </div>
+        <div id="state-${f.slotIndex}" class="text-[10px] ${theme.text} font-semibold truncate mt-0.5 text-right">READY</div>
+      `;
+      container.appendChild(card);
+
+      hudElements[f.slotIndex] = {
+        card,
+        dmgEl: card.querySelector(`#dmg-${f.slotIndex}`),
+        stocksEl: card.querySelector(`#stocks-${f.slotIndex}`),
+        shieldEl: card.querySelector(`#shield-${f.slotIndex}`),
+        stateEl: card.querySelector(`#state-${f.slotIndex}`),
+        dotSize: 'w-3 h-3',
+        theme
+      };
+      lastStocksCache[f.slotIndex] = -1;
+    });
+  }
 }
 
 function getDamageColor(dmg) {
@@ -599,21 +657,24 @@ function updateHUD() {
 
     if (lastStocksCache[f.slotIndex] !== f.stocks) {
       lastStocksCache[f.slotIndex] = f.stocks;
+      const sz = h.dotSize || 'w-2.5 h-2.5';
       let dots = '';
       for (let i = 0; i < 3; i++) {
         dots += i < f.stocks
-          ? `<span class="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full ${h.theme.stockDot}"></span>`
-          : `<span class="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-slate-800 border border-slate-600"></span>`;
+          ? `<span class="${sz} rounded-full ${h.theme.stockDot}"></span>`
+          : `<span class="${sz} rounded-full bg-slate-800 border border-slate-600"></span>`;
       }
       h.stocksEl.innerHTML = dots;
     }
 
-    const label = f.eliminated
-      ? 'KO OUT'
-      : (f.state === 'attack' && f.attackType && ATTACK_DATA[f.attackType]
-          ? ATTACK_DATA[f.attackType].name
-          : f.state.toUpperCase());
-    h.stateEl.textContent = label;
+    if (h.stateEl) {
+      const label = f.eliminated
+        ? 'KO OUT'
+        : (f.state === 'attack' && f.attackType && ATTACK_DATA[f.attackType]
+            ? ATTACK_DATA[f.attackType].name
+            : f.state.toUpperCase());
+      h.stateEl.textContent = label;
+    }
   });
 }
 
@@ -668,10 +729,15 @@ function startBattleFromLobby() {
 
   const modeBadge = document.getElementById('mode-badge');
   if (gameState.mode === 'online') {
-    modeBadge.textContent = `ROOM ${netManager.roomCode} | あなたは ${netManager.localSlot + 1}P`;
+    modeBadge.textContent = isCompactHUD()
+      ? `ROOM ${netManager.roomCode} (${netManager.localSlot + 1}P)`
+      : `ROOM ${netManager.roomCode} | あなたは ${netManager.localSlot + 1}P`;
   } else {
-    modeBadge.textContent = `LOCAL ${activeFighters.length}P BATTLE`;
+    modeBadge.textContent = isCompactHUD()
+      ? `${activeFighters.length}P LOCAL`
+      : `LOCAL ${activeFighters.length}P BATTLE`;
   }
+  syncTouchControlsVisibility();
 
   // Only host (or local) can click "ロビーへ" directly
   const backLobbyBtn = document.getElementById('btn-back-lobby');
@@ -789,6 +855,9 @@ function showScreen(screenName) {
   document.getElementById('battle-topbar').classList.toggle('hidden', screenName !== 'battle');
   document.getElementById('hud-container').classList.toggle('hidden', screenName !== 'battle');
   document.getElementById('gameover-overlay').classList.add('hidden');
+  if (typeof syncTouchControlsVisibility === 'function') {
+    syncTouchControlsVisibility();
+  }
 }
 
 function renderLobbyUI() {
@@ -1125,38 +1194,295 @@ function syncPlayerHeldInputs(padHeld = null) {
   localF.input.shield = !!(keysDown['Space'] || virtualHeld.shield || (padHeld && padHeld.shield));
 }
 
-document.querySelectorAll('.vbtn').forEach((btn) => {
-  const key = btn.dataset.key;
-  const press = (ev) => {
+// -----------------------------------------------------------------------------
+// VIRTUAL ANALOG STICK (LEFT) + FLICK SMASH & UP-B RECOVERY (RIGHT)
+// -----------------------------------------------------------------------------
+const vstickZone = document.getElementById('vstick-zone');
+const vstickKnob = document.getElementById('vstick-knob');
+const stickState = {
+  touchId: null,
+  originX: 0,
+  originY: 0,
+  startTime: 0,
+  jumpTriggered: false,
+  downTriggered: false,
+  dashTriggered: false
+};
+
+function updateVirtualStick(clientX, clientY) {
+  const localF = getLocalFighter();
+  const maxR = 44;
+  const rawDx = clientX - stickState.originX;
+  const rawDy = clientY - stickState.originY;
+  const dist = Math.hypot(rawDx, rawDy);
+  const scale = dist > maxR ? maxR / dist : 1;
+  const clampedX = rawDx * scale;
+  const clampedY = rawDy * scale;
+
+  vstickKnob.style.transform = `translate(${clampedX}px, ${clampedY}px)`;
+
+  const normX = clampedX / maxR;
+  const normY = clampedY / maxR;
+  const elapsed = performance.now() - stickState.startTime;
+
+  // Horizontal walk / dash
+  if (Math.abs(normX) > 0.22) {
+    virtualHeld.left = normX < 0;
+    virtualHeld.right = normX > 0;
+    if (localF) {
+      const fastFlickX = Math.abs(rawDx) > 26 && elapsed < 160;
+      if (Math.abs(normX) > 0.72 || fastFlickX) {
+        localF.isDashing = true;
+        stickState.dashTriggered = true;
+      } else if (!stickState.dashTriggered) {
+        localF.isDashing = false;
+      }
+    }
+  } else {
+    virtualHeld.left = false;
+    virtualHeld.right = false;
+    stickState.dashTriggered = false;
+    if (localF) localF.isDashing = false;
+  }
+
+  // Upward flick or strong upward tilt -> Jump
+  virtualHeld.up = normY < -0.45;
+  if (!stickState.jumpTriggered && ((rawDy < -30 && elapsed < 190) || normY < -0.74)) {
+    stickState.jumpTriggered = true;
+    if (localF) localF.input.jumpPressed = true;
+  } else if (normY > -0.3) {
+    stickState.jumpTriggered = false;
+  }
+
+  // Downward tilt / flick -> Crouch / Fast-fall / Pass-through drop
+  virtualHeld.down = normY > 0.45;
+  if (!stickState.downTriggered && normY > 0.58) {
+    stickState.downTriggered = true;
+    if (localF) localF.input.downPressed = true;
+  } else if (normY < 0.3) {
+    stickState.downTriggered = false;
+  }
+
+  syncPlayerHeldInputs();
+}
+
+function resetVirtualStick() {
+  stickState.touchId = null;
+  stickState.jumpTriggered = false;
+  stickState.downTriggered = false;
+  stickState.dashTriggered = false;
+  vstickKnob.style.transform = 'translate(0px, 0px)';
+  virtualHeld.left = false;
+  virtualHeld.right = false;
+  virtualHeld.up = false;
+  virtualHeld.down = false;
+  const localF = getLocalFighter();
+  if (localF) localF.isDashing = false;
+  syncPlayerHeldInputs();
+}
+
+vstickZone.addEventListener('touchstart', (ev) => {
+  ev.preventDefault();
+  sfx.init();
+  if (stickState.touchId !== null) return;
+  const t = ev.changedTouches[0];
+  stickState.touchId = t.identifier;
+  stickState.originX = t.clientX;
+  stickState.originY = t.clientY;
+  stickState.startTime = performance.now();
+  stickState.jumpTriggered = false;
+  stickState.downTriggered = false;
+  stickState.dashTriggered = false;
+  updateVirtualStick(t.clientX, t.clientY);
+}, { passive: false });
+
+vstickZone.addEventListener('touchmove', (ev) => {
+  ev.preventDefault();
+  for (let i = 0; i < ev.changedTouches.length; i++) {
+    const t = ev.changedTouches[i];
+    if (t.identifier === stickState.touchId) {
+      updateVirtualStick(t.clientX, t.clientY);
+      break;
+    }
+  }
+}, { passive: false });
+
+const endStickTouch = (ev) => {
+  for (let i = 0; i < ev.changedTouches.length; i++) {
+    if (ev.changedTouches[i].identifier === stickState.touchId) {
+      ev.preventDefault();
+      resetVirtualStick();
+      break;
+    }
+  }
+};
+vstickZone.addEventListener('touchend', endStickTouch, { passive: false });
+vstickZone.addEventListener('touchcancel', endStickTouch, { passive: false });
+
+// Mouse fallback for desktop testing of virtual stick
+let mouseStickDown = false;
+vstickZone.addEventListener('mousedown', (ev) => {
+  ev.preventDefault();
+  sfx.init();
+  mouseStickDown = true;
+  stickState.originX = ev.clientX;
+  stickState.originY = ev.clientY;
+  stickState.startTime = performance.now();
+  updateVirtualStick(ev.clientX, ev.clientY);
+});
+window.addEventListener('mousemove', (ev) => {
+  if (mouseStickDown) updateVirtualStick(ev.clientX, ev.clientY);
+});
+window.addEventListener('mouseup', () => {
+  if (mouseStickDown) {
+    mouseStickDown = false;
+    resetVirtualStick();
+  }
+});
+
+// Right-side Action Buttons: Z/A (Tap = Tilt/Aerial, Flick = Smash!), X/B, Up-B, Guard, Grab
+const vbtnAttack = document.getElementById('vbtn-attack');
+const atkTouch = { id: null, startX: 0, startY: 0, fired: false };
+
+function fireMobileAttack(smashDir = null) {
+  const localF = getLocalFighter();
+  if (!localF) return;
+  if (smashDir) {
+    localF.input.smashDir = smashDir;
+  } else if (tapTracker.activeSmashDir && performance.now() <= tapTracker.smashExpireTime) {
+    localF.input.smashDir = tapTracker.activeSmashDir;
+    tapTracker.activeSmashDir = null;
+  }
+  localF.input.attackPressed = true;
+}
+
+vbtnAttack.addEventListener('touchstart', (ev) => {
+  ev.preventDefault();
+  sfx.init();
+  if (atkTouch.id !== null) return;
+  const t = ev.changedTouches[0];
+  atkTouch.id = t.identifier;
+  atkTouch.startX = t.clientX;
+  atkTouch.startY = t.clientY;
+  atkTouch.fired = false;
+}, { passive: false });
+
+vbtnAttack.addEventListener('touchmove', (ev) => {
+  ev.preventDefault();
+  if (atkTouch.fired) return;
+  for (let i = 0; i < ev.changedTouches.length; i++) {
+    const t = ev.changedTouches[i];
+    if (t.identifier === atkTouch.id) {
+      const dx = t.clientX - atkTouch.startX;
+      const dy = t.clientY - atkTouch.startY;
+      if (Math.hypot(dx, dy) >= 18) {
+        atkTouch.fired = true;
+        const dir = Math.abs(dx) >= Math.abs(dy)
+          ? (dx > 0 ? 'right' : 'left')
+          : (dy > 0 ? 'down' : 'up');
+        fireMobileAttack(dir);
+      }
+      break;
+    }
+  }
+}, { passive: false });
+
+const endAttackTouch = (ev) => {
+  for (let i = 0; i < ev.changedTouches.length; i++) {
+    const t = ev.changedTouches[i];
+    if (t.identifier === atkTouch.id) {
+      ev.preventDefault();
+      if (!atkTouch.fired) {
+        const dx = t.clientX - atkTouch.startX;
+        const dy = t.clientY - atkTouch.startY;
+        if (Math.hypot(dx, dy) >= 18) {
+          const dir = Math.abs(dx) >= Math.abs(dy)
+            ? (dx > 0 ? 'right' : 'left')
+            : (dy > 0 ? 'down' : 'up');
+          fireMobileAttack(dir);
+        } else {
+          fireMobileAttack(null);
+        }
+      }
+      atkTouch.id = null;
+      atkTouch.fired = false;
+      break;
+    }
+  }
+};
+vbtnAttack.addEventListener('touchend', endAttackTouch, { passive: false });
+vbtnAttack.addEventListener('touchcancel', endAttackTouch, { passive: false });
+vbtnAttack.addEventListener('mousedown', (ev) => {
+  ev.preventDefault();
+  sfx.init();
+  fireMobileAttack(null);
+});
+
+function bindSimpleActionBtn(el, onPress, onRelease = null) {
+  let activeTouchId = null;
+  el.addEventListener('touchstart', (ev) => {
     ev.preventDefault();
     sfx.init();
-    const localF = getLocalFighter();
-    if (!localF) return;
-    if (key === 'up') { registerDirectionTap('up'); localF.input.jumpPressed = true; virtualHeld.up = true; }
-    else if (key === 'down') { registerDirectionTap('down'); localF.input.downPressed = true; virtualHeld.down = true; }
-    else if (key === 'left' || key === 'right') { registerDirectionTap(key); virtualHeld[key] = true; }
-    else if (key === 'attack') {
-      if (tapTracker.activeSmashDir && performance.now() <= tapTracker.smashExpireTime) {
-        localF.input.smashDir = tapTracker.activeSmashDir;
-        tapTracker.activeSmashDir = null;
+    if (activeTouchId !== null) return;
+    activeTouchId = ev.changedTouches[0].identifier;
+    onPress();
+  }, { passive: false });
+
+  const endFn = (ev) => {
+    for (let i = 0; i < ev.changedTouches.length; i++) {
+      if (ev.changedTouches[i].identifier === activeTouchId) {
+        ev.preventDefault();
+        activeTouchId = null;
+        if (onRelease) onRelease();
+        break;
       }
-      localF.input.attackPressed = true;
     }
-    else if (key === 'special') localF.input.specialPressed = true;
-    else if (key === 'grab') localF.input.grabPressed = true;
-    else if (key === 'shield') virtualHeld.shield = true;
-    syncPlayerHeldInputs();
   };
-  const release = (ev) => {
+  el.addEventListener('touchend', endFn, { passive: false });
+  el.addEventListener('touchcancel', endFn, { passive: false });
+
+  el.addEventListener('mousedown', (ev) => {
     ev.preventDefault();
-    if (key in virtualHeld) virtualHeld[key] = false;
+    sfx.init();
+    onPress();
+  });
+  if (onRelease) {
+    el.addEventListener('mouseup', (ev) => { ev.preventDefault(); onRelease(); });
+    el.addEventListener('mouseleave', () => { onRelease(); });
+  }
+}
+
+bindSimpleActionBtn(document.getElementById('vbtn-special'), () => {
+  const localF = getLocalFighter();
+  if (localF) localF.input.specialPressed = true;
+});
+
+bindSimpleActionBtn(document.getElementById('vbtn-upb'), () => {
+  const localF = getLocalFighter();
+  if (!localF) return;
+  localF.input.up = true;
+  localF.input.specialPressed = true;
+});
+
+bindSimpleActionBtn(document.getElementById('vbtn-grab'), () => {
+  const localF = getLocalFighter();
+  if (localF) localF.input.grabPressed = true;
+});
+
+bindSimpleActionBtn(
+  document.getElementById('vbtn-shield'),
+  () => {
+    virtualHeld.shield = true;
     syncPlayerHeldInputs();
-  };
-  btn.addEventListener('mousedown', press);
-  btn.addEventListener('mouseup', release);
-  btn.addEventListener('mouseleave', release);
-  btn.addEventListener('touchstart', press, { passive: false });
-  btn.addEventListener('touchend', release, { passive: false });
+  },
+  () => {
+    virtualHeld.shield = false;
+    syncPlayerHeldInputs();
+  }
+);
+
+document.getElementById('btn-dismiss-portrait').addEventListener('click', () => {
+  document.getElementById('portrait-hint').classList.add('dismissed');
 });
 
 // -----------------------------------------------------------------------------
@@ -1413,11 +1739,17 @@ btnSound.addEventListener('click', () => {
 
 const btnControlsToggle = document.getElementById('btn-controls-toggle');
 const touchControlsEl = document.getElementById('touch-controls');
-let showTouchControls = false;
+let showTouchControls = isTouchDevice;
+
+function syncTouchControlsVisibility() {
+  const visible = showTouchControls && gameState.screen === 'battle';
+  touchControlsEl.classList.toggle('hidden', !visible);
+  btnControlsToggle.textContent = `パッド: ${showTouchControls ? 'ON' : 'OFF'}`;
+}
+
 btnControlsToggle.addEventListener('click', () => {
   showTouchControls = !showTouchControls;
-  touchControlsEl.classList.toggle('hidden', !showTouchControls);
-  btnControlsToggle.textContent = `操作パッド: ${showTouchControls ? 'ON' : 'OFF'}`;
+  syncTouchControlsVisibility();
 });
 
 // -----------------------------------------------------------------------------
@@ -1450,12 +1782,14 @@ function updateCamera(dt) {
       if (cy < minY) minY = cy;
       if (cy > maxY) maxY = cy;
     }
+    const mobileLift = (showTouchControls || isCompactHUD()) ? -0.75 : 0.0;
+    const mobileZoomPad = (showTouchControls || isCompactHUD()) ? 1.4 : 0.0;
     desiredX = (minX + maxX) * 0.5;
-    desiredTargetY = (minY + maxY) * 0.5 + 0.6;
+    desiredTargetY = (minY + maxY) * 0.5 + 0.6 + mobileLift;
     const spreadX = maxX - minX;
     const spreadY = maxY - minY;
     const dist = Math.max(spreadX * 0.88, spreadY * 1.3);
-    desiredZ = Math.max(15.5, Math.min(32.0, 14.0 + dist * 0.95));
+    desiredZ = Math.max(15.5, Math.min(33.5, 14.0 + dist * 0.95 + mobileZoomPad));
   }
 
   const desiredCamY = desiredTargetY + 1.7;
@@ -1485,6 +1819,10 @@ window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
+  if (gameState.screen === 'battle' && lastHudCompactMode !== isCompactHUD()) {
+    buildDynamicHUD();
+    updateHUD();
+  }
 });
 
 let lastTime = performance.now();

@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>SUPER SHAPE SMASH 2.5D</title>
   <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com"></script>
@@ -19,6 +19,7 @@
       box-sizing: border-box;
       user-select: none;
       -webkit-user-select: none;
+      -webkit-touch-callout: none;
       touch-action: manipulation;
     }
     html, body {
@@ -26,6 +27,7 @@
       padding: 0;
       width: 100%;
       height: 100%;
+      height: 100dvh;
       overflow: hidden;
       background-color: #090d16;
       font-family: 'Inter', sans-serif;
@@ -45,10 +47,10 @@
     }
     @keyframes damageShake {
       0%, 100% { transform: translate(0, 0) scale(1); }
-      20% { transform: translate(-6px, 4px) scale(1.12); }
-      40% { transform: translate(6px, -4px) scale(1.12); }
-      60% { transform: translate(-4px, -2px) scale(1.06); }
-      80% { transform: translate(4px, 2px) scale(1.06); }
+      20% { transform: translate(-5px, 3px) scale(1.08); }
+      40% { transform: translate(5px, -3px) scale(1.08); }
+      60% { transform: translate(-3px, -2px) scale(1.04); }
+      80% { transform: translate(3px, 2px) scale(1.04); }
     }
     .shake-hud {
       animation: damageShake 0.28s ease-out;
@@ -76,6 +78,24 @@
     .finish-lightning {
       animation: lightningFlash 0.45s ease-out forwards;
     }
+    /* Show desktop keyboard legend ONLY on devices with hover + fine mouse pointer and sufficient height */
+    @media (hover: hover) and (pointer: fine) and (min-height: 540px) {
+      #key-guide {
+        display: flex;
+      }
+    }
+    /* Portrait orientation helper hint on mobile */
+    #portrait-hint {
+      display: none;
+    }
+    @media (max-width: 640px) and (orientation: portrait) {
+      #portrait-hint:not(.dismissed) {
+        display: flex;
+      }
+    }
+    #touch-controls, #touch-controls * {
+      touch-action: none;
+    }
     .custom-scroll::-webkit-scrollbar {
       width: 6px;
     }
@@ -89,6 +109,12 @@
 
   <!-- 3D WebGL Canvas -->
   <canvas id="game-canvas"></canvas>
+
+  <!-- Portrait Mode Recommendation Banner (Mobile Portrait Only) -->
+  <div id="portrait-hint" class="fixed bottom-16 left-1/2 -translate-x-1/2 z-40 items-center gap-2 px-3.5 py-2 rounded-2xl bg-slate-900/95 border border-cyan-400/60 text-cyan-200 text-xs font-bold shadow-2xl backdrop-blur-md whitespace-nowrap">
+    <span>📱↻ 横画面（ランドスケープ）推奨</span>
+    <button id="btn-dismiss-portrait" class="ml-1 px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 text-[11px]">✕</button>
+  </div>
 
   <!-- Finish Zoom Red/Black Lightning Flash Overlay -->
   <div id="finish-zoom-overlay" class="hidden fixed inset-0 z-10 pointer-events-none">
@@ -113,62 +139,62 @@
 
   <!-- Blast-Zone Edge DANGER!! Indicators -->
   <div id="danger-overlay" class="fixed inset-0 z-10 pointer-events-none">
-    <div id="danger-left" class="hidden danger-blink fixed left-2 top-1/2 -translate-y-1/2 px-2.5 py-6 rounded-xl bg-red-600/85 border-2 border-yellow-300 shadow-[0_0_25px_#ef4444] text-center">
-      <div class="smash-font text-xs sm:text-sm font-black text-yellow-200 tracking-widest [writing-mode:vertical-rl]">DANGER!!</div>
+    <div id="danger-left" class="hidden danger-blink fixed left-2 top-1/2 -translate-y-1/2 px-2 py-5 rounded-xl bg-red-600/85 border-2 border-yellow-300 shadow-[0_0_25px_#ef4444] text-center">
+      <div class="smash-font text-xs font-black text-yellow-200 tracking-widest [writing-mode:vertical-rl]">DANGER!!</div>
     </div>
-    <div id="danger-right" class="hidden danger-blink fixed right-2 top-1/2 -translate-y-1/2 px-2.5 py-6 rounded-xl bg-red-600/85 border-2 border-yellow-300 shadow-[0_0_25px_#ef4444] text-center">
-      <div class="smash-font text-xs sm:text-sm font-black text-yellow-200 tracking-widest [writing-mode:vertical-rl]">DANGER!!</div>
+    <div id="danger-right" class="hidden danger-blink fixed right-2 top-1/2 -translate-y-1/2 px-2 py-5 rounded-xl bg-red-600/85 border-2 border-yellow-300 shadow-[0_0_25px_#ef4444] text-center">
+      <div class="smash-font text-xs font-black text-yellow-200 tracking-widest [writing-mode:vertical-rl]">DANGER!!</div>
     </div>
-    <div id="danger-top" class="hidden danger-blink fixed top-14 left-1/2 -translate-x-1/2 px-5 py-1 rounded-xl bg-red-600/85 border-2 border-yellow-300 shadow-[0_0_25px_#ef4444]">
-      <span class="smash-font text-xs sm:text-sm font-black text-yellow-200 tracking-widest">▲ DANGER!! ▲</span>
+    <div id="danger-top" class="hidden danger-blink fixed top-11 left-1/2 -translate-x-1/2 px-4 py-0.5 rounded-xl bg-red-600/85 border-2 border-yellow-300 shadow-[0_0_25px_#ef4444]">
+      <span class="smash-font text-xs font-black text-yellow-200 tracking-widest">▲ DANGER!! ▲</span>
     </div>
-    <div id="danger-bottom" class="hidden danger-blink fixed bottom-28 left-1/2 -translate-x-1/2 px-5 py-1 rounded-xl bg-red-600/85 border-2 border-yellow-300 shadow-[0_0_25px_#ef4444]">
-      <span class="smash-font text-xs sm:text-sm font-black text-yellow-200 tracking-widest">▼ DANGER!! ▼</span>
+    <div id="danger-bottom" class="hidden danger-blink fixed bottom-16 left-1/2 -translate-x-1/2 px-4 py-0.5 rounded-xl bg-red-600/85 border-2 border-yellow-300 shadow-[0_0_25px_#ef4444]">
+      <span class="smash-font text-xs font-black text-yellow-200 tracking-widest">▼ DANGER!! ▼</span>
     </div>
   </div>
 
-  <!-- Top Bar Controls (Visible during battle) -->
-  <div id="battle-topbar" class="hidden fixed top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
-    <div class="flex items-center gap-2 pointer-events-auto">
-      <div class="px-3 py-1.5 rounded-xl bg-slate-900/80 border border-slate-700/80 backdrop-blur-md shadow-lg flex items-center gap-2">
-        <span id="status-dot" class="w-2.5 h-2.5 rounded-full bg-cyan-400 animate-pulse"></span>
-        <span id="mode-badge" class="text-xs sm:text-sm font-extrabold tracking-wider text-slate-200">SMASH 2.5D</span>
+  <!-- Top Bar Controls (Single compact row on mobile & desktop) -->
+  <div id="battle-topbar" class="hidden fixed top-1.5 sm:top-3 left-2 sm:left-3 right-2 sm:right-3 z-20 flex items-center justify-between gap-1.5 pointer-events-none">
+    <div class="flex items-center gap-1.5 min-w-0 pointer-events-auto">
+      <div class="px-2 sm:px-3 py-1 sm:py-1.5 rounded-xl bg-slate-900/75 border border-slate-700/80 backdrop-blur-md shadow-lg flex items-center gap-1.5 truncate">
+        <span id="status-dot" class="w-2 h-2 rounded-full bg-cyan-400 animate-pulse shrink-0"></span>
+        <span id="mode-badge" class="text-[11px] sm:text-sm font-extrabold tracking-wider text-slate-200 truncate">SMASH 2.5D</span>
       </div>
-      <div id="stage-badge" class="hidden sm:flex px-3 py-1.5 rounded-xl bg-slate-900/80 border border-slate-700/80 backdrop-blur-md text-xs font-bold text-cyan-300 shadow-lg">
+      <div id="stage-badge" class="hidden lg:flex px-3 py-1.5 rounded-xl bg-slate-900/80 border border-slate-700/80 backdrop-blur-md text-xs font-bold text-cyan-300 shadow-lg">
         STAGE: BATTLEFIELD
       </div>
-      <div id="bpm-badge" class="hidden md:flex px-2.5 py-1.5 rounded-xl bg-slate-900/80 border border-purple-500/40 backdrop-blur-md text-[11px] font-black text-purple-300 shadow-lg">
+      <div id="bpm-badge" class="hidden lg:flex px-2.5 py-1.5 rounded-xl bg-slate-900/80 border border-purple-500/40 backdrop-blur-md text-[11px] font-black text-purple-300 shadow-lg">
         ♪ 132 BPM
       </div>
     </div>
 
-    <div class="flex items-center gap-2 pointer-events-auto">
-      <button id="btn-controls-toggle" class="px-3 py-1.5 rounded-xl bg-slate-900/85 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs sm:text-sm font-semibold backdrop-blur-md shadow-lg transition active:scale-95">
-        操作パッド: OFF
+    <div class="flex items-center gap-1 sm:gap-2 shrink-0 pointer-events-auto">
+      <button id="btn-controls-toggle" class="px-2 sm:px-3 py-1 sm:py-1.5 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-slate-700 text-slate-200 text-[11px] sm:text-sm font-semibold backdrop-blur-md shadow-lg transition active:scale-95">
+        パッド: OFF
       </button>
-      <button id="btn-sound" class="px-3 py-1.5 rounded-xl bg-slate-900/85 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs sm:text-sm font-semibold backdrop-blur-md shadow-lg transition active:scale-95">
+      <button id="btn-sound" class="px-2 sm:px-3 py-1 sm:py-1.5 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-slate-700 text-slate-200 text-[11px] sm:text-sm font-semibold backdrop-blur-md shadow-lg transition active:scale-95">
         🔊 ON
       </button>
-      <button id="btn-reset" class="px-3 py-1.5 rounded-xl bg-rose-950/85 hover:bg-rose-900 border border-rose-500/50 text-rose-200 text-xs sm:text-sm font-bold backdrop-blur-md shadow-lg transition active:scale-95">
+      <button id="btn-reset" class="px-2 sm:px-3 py-1 sm:py-1.5 rounded-xl bg-rose-950/80 hover:bg-rose-900 border border-rose-500/50 text-rose-200 text-[11px] sm:text-sm font-bold backdrop-blur-md shadow-lg transition active:scale-95">
         リセット
       </button>
-      <button id="btn-back-lobby" class="px-3 py-1.5 rounded-xl bg-indigo-950/85 hover:bg-indigo-900 border border-indigo-500/50 text-indigo-200 text-xs sm:text-sm font-bold backdrop-blur-md shadow-lg transition active:scale-95">
-        ロビーへ
+      <button id="btn-back-lobby" class="px-2 sm:px-3 py-1 sm:py-1.5 rounded-xl bg-indigo-950/80 hover:bg-indigo-900 border border-indigo-500/50 text-indigo-200 text-[11px] sm:text-sm font-bold backdrop-blur-md shadow-lg transition active:scale-95">
+        ロビー
       </button>
-      <button id="btn-title" class="px-3 py-1.5 rounded-xl bg-slate-900/85 hover:bg-slate-800 border border-slate-600 text-slate-200 text-xs sm:text-sm font-bold backdrop-blur-md shadow-lg transition active:scale-95">
+      <button id="btn-title" class="px-2 sm:px-3 py-1 sm:py-1.5 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-slate-600 text-slate-200 text-[11px] sm:text-sm font-bold backdrop-blur-md shadow-lg transition active:scale-95">
         タイトル
       </button>
     </div>
   </div>
 
   <!-- Disconnect / Notice Banner -->
-  <div id="disconnect-banner" class="hidden fixed top-16 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 px-4 py-2.5 rounded-2xl bg-rose-950/95 border border-rose-500 text-rose-100 text-xs sm:text-sm font-bold shadow-2xl backdrop-blur-md">
+  <div id="disconnect-banner" class="hidden fixed top-12 sm:top-16 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 px-4 py-2 rounded-2xl bg-rose-950/95 border border-rose-500 text-rose-100 text-xs sm:text-sm font-bold shadow-2xl backdrop-blur-md">
     <span id="disconnect-msg">⚠️ 通信が切断されました</span>
     <button id="btn-disconnect-title" class="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-black transition">タイトルへ戻る</button>
   </div>
 
-  <!-- Compact Key Guide (Desktop during battle) -->
-  <div id="key-guide" class="hidden md:flex fixed top-14 left-3 z-10 flex-col gap-1 px-3 py-2 rounded-xl bg-slate-950/75 border border-slate-800/80 backdrop-blur-sm text-[11px] text-slate-300 pointer-events-none">
+  <!-- Compact Key Guide (Strictly Desktop Mouse+Keyboard Only) -->
+  <div id="key-guide" class="hidden fixed top-14 left-3 z-10 flex-col gap-1 px-3 py-2 rounded-xl bg-slate-950/75 border border-slate-800/80 backdrop-blur-sm text-[11px] text-slate-300 pointer-events-none">
     <div><span class="font-bold text-cyan-300">[← / →]</span> 歩き &nbsp; <span class="font-bold text-cyan-300">[←← / →→]</span> ダッシュ</div>
     <div><span class="font-bold text-cyan-300">[↑]</span> ジャンプ &nbsp; <span class="font-bold text-cyan-300">[↓]</span> すり抜け・急降下</div>
     <div><span class="font-bold text-amber-300">[Z]</span> 通常/上/下攻撃 &nbsp; <span class="font-bold text-rose-400">[方向2回 + Z]</span> スマッシュ</div>
@@ -176,28 +202,52 @@
     <div><span class="font-bold text-sky-300">[Space]</span> ガード &nbsp; <span class="font-bold text-purple-300">[Space + Z / C]</span> つかみ→方向投げ</div>
   </div>
 
-  <!-- Dynamic Bottom Smash-Style HUD (2 to 4 players rendered dynamically) -->
-  <div id="hud-container" class="hidden fixed bottom-3 left-0 right-0 z-20 flex items-end justify-center gap-2 sm:gap-4 px-3 pointer-events-none"></div>
+  <!-- Dynamic Bottom Smash-Style HUD (Ultra-slim on mobile so stage stays unobstructed) -->
+  <div id="hud-container" class="hidden fixed bottom-1.5 sm:bottom-3 left-0 right-0 z-20 flex items-end justify-center gap-1.5 sm:gap-4 px-2 pointer-events-none"></div>
 
-  <!-- Optional On-Screen Touch / Mouse Virtual Controls -->
-  <div id="touch-controls" class="hidden fixed bottom-28 sm:bottom-32 left-3 right-3 z-20 flex items-end justify-between pointer-events-none">
-    <div class="grid grid-cols-3 gap-1.5 w-36 h-36 pointer-events-auto opacity-85">
-      <div></div>
-      <button data-key="up" class="vbtn rounded-xl bg-slate-800/90 active:bg-cyan-600 border border-slate-600 flex items-center justify-center text-lg font-bold shadow-lg">▲</button>
-      <div></div>
-      <button data-key="left" class="vbtn rounded-xl bg-slate-800/90 active:bg-cyan-600 border border-slate-600 flex items-center justify-center text-lg font-bold shadow-lg">◀</button>
-      <button data-key="down" class="vbtn rounded-xl bg-slate-800/90 active:bg-cyan-600 border border-slate-600 flex items-center justify-center text-lg font-bold shadow-lg">▼</button>
-      <button data-key="right" class="vbtn rounded-xl bg-slate-800/90 active:bg-cyan-600 border border-slate-600 flex items-center justify-center text-lg font-bold shadow-lg">▶</button>
+  <!-- Mobile / Touch Virtual Analog Stick + Flick Smash & Up-B Controls -->
+  <div id="touch-controls" class="hidden fixed inset-x-0 bottom-0 z-20 flex items-end justify-between px-2 pb-2 pointer-events-none">
+    <!-- Left Virtual Analog Stick Zone -->
+    <div id="vstick-zone" class="relative w-36 h-36 sm:w-44 sm:h-44 flex items-center justify-center pointer-events-auto">
+      <div id="vstick-base" class="relative w-28 h-28 rounded-full bg-slate-900/45 border-2 border-cyan-400/45 backdrop-blur-sm flex items-center justify-center shadow-lg">
+        <!-- Subtle directional ticks -->
+        <span class="absolute top-1.5 text-[9px] text-cyan-300/60 font-black">▲</span>
+        <span class="absolute bottom-1.5 text-[9px] text-cyan-300/60 font-black">▼</span>
+        <span class="absolute left-2 text-[9px] text-cyan-300/60 font-black">◀</span>
+        <span class="absolute right-2 text-[9px] text-cyan-300/60 font-black">▶</span>
+        <!-- Movable Thumb Puck -->
+        <div id="vstick-knob" class="w-12 h-12 rounded-full bg-gradient-to-br from-cyan-400/80 to-blue-500/80 border-2 border-white/90 shadow-[0_0_16px_rgba(34,211,238,0.75)] transition-transform duration-75"></div>
+      </div>
     </div>
 
-    <div class="flex items-end gap-2 pointer-events-auto opacity-90">
+    <!-- Right Action Cluster (Guard, Grab, Special X, Up-B Recovery, Attack/Flick-Smash Z) -->
+    <div class="flex items-end gap-2 pointer-events-auto pr-1 pb-1">
+      <!-- Left sub-column: GRAB & GUARD -->
       <div class="flex flex-col gap-2">
-        <button data-key="grab" class="vbtn px-2.5 h-12 rounded-full bg-purple-700/90 active:bg-purple-500 border-2 border-purple-300/70 font-black text-[11px] shadow-xl">GRAB</button>
-        <button data-key="shield" class="vbtn px-2.5 h-12 rounded-full bg-sky-700/90 active:bg-sky-500 border-2 border-sky-300/70 font-black text-[11px] shadow-xl">GUARD</button>
+        <button id="vbtn-grab" class="w-12 h-11 rounded-full bg-purple-700/75 active:bg-purple-500 border-2 border-purple-300/70 font-black text-[10px] tracking-tight shadow-lg backdrop-blur-sm">
+          GRAB
+        </button>
+        <button id="vbtn-shield" class="w-12 h-12 rounded-full bg-sky-700/75 active:bg-sky-500 border-2 border-sky-300/70 font-black text-[10px] tracking-tight shadow-lg backdrop-blur-sm">
+          GUARD
+        </button>
       </div>
+
+      <!-- Middle sub-column: UP-B shortcut & Neutral-B (X) -->
       <div class="flex flex-col gap-2">
-        <button data-key="special" class="vbtn w-14 h-14 rounded-full bg-emerald-700/90 active:bg-emerald-500 border-2 border-emerald-300/70 font-black text-xs shadow-xl">X (B)</button>
-        <button data-key="attack" class="vbtn w-16 h-16 rounded-full bg-amber-600/90 active:bg-amber-400 border-2 border-amber-200/80 font-black text-sm shadow-xl">Z (A)</button>
+        <button id="vbtn-upb" class="w-13 h-12 px-2 rounded-full bg-teal-600/80 active:bg-teal-400 border-2 border-teal-200/80 font-black text-[11px] shadow-lg backdrop-blur-sm">
+          ↑B 復帰
+        </button>
+        <button id="vbtn-special" class="w-14 h-14 rounded-full bg-emerald-600/80 active:bg-emerald-400 border-2 border-emerald-200/80 font-black text-xs shadow-lg backdrop-blur-sm">
+          X (B)
+        </button>
+      </div>
+
+      <!-- Primary Attack / Flick-Smash Button (Z / A) -->
+      <div class="flex flex-col items-center">
+        <button id="vbtn-attack" class="relative w-16 h-16 sm:w-18 sm:h-18 rounded-full bg-amber-500/85 active:bg-amber-400 border-2 border-amber-100/90 font-black text-sm shadow-xl backdrop-blur-sm flex flex-col items-center justify-center leading-tight">
+          <span>Z (A)</span>
+          <span class="text-[8px] font-bold text-amber-100/90">弾きスマッシュ</span>
+        </button>
       </div>
     </div>
   </div>
@@ -205,55 +255,53 @@
   <!-- ========================================================================= -->
   <!-- SCREEN 1: TITLE / ENTRY OVERLAY                                           -->
   <!-- ========================================================================= -->
-  <div id="title-overlay" class="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/85 backdrop-blur-md p-4">
-    <div class="max-w-lg w-full rounded-3xl bg-gradient-to-b from-slate-900 to-slate-950 border border-slate-700/80 p-5 sm:p-7 text-center shadow-2xl">
-      <div class="inline-block px-3 py-1 rounded-full bg-cyan-500/15 border border-cyan-400/40 text-cyan-300 text-xs font-bold tracking-widest mb-2">
-        THREE.JS 2.5D PLATFORM FIGHTER · UP TO 4 PLAYERS
+  <div id="title-overlay" class="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/85 backdrop-blur-md p-3 sm:p-4 overflow-y-auto custom-scroll">
+    <div class="max-w-lg w-full rounded-3xl bg-gradient-to-b from-slate-900 to-slate-950 border border-slate-700/80 p-4 sm:p-7 text-center shadow-2xl my-auto">
+      <div class="inline-block px-3 py-1 rounded-full bg-cyan-500/15 border border-cyan-400/40 text-cyan-300 text-[10px] sm:text-xs font-bold tracking-widest mb-1.5">
+        THREE.JS 2.5D PLATFORM FIGHTER · PC &amp; MOBILE
       </div>
-      <h1 class="smash-font text-3xl sm:text-4xl font-black text-white mb-4 tracking-wide">
+      <h1 class="smash-font text-2xl sm:text-4xl font-black text-white mb-3 tracking-wide">
         SUPER SHAPE SMASH
       </h1>
 
       <!-- Mode Selection Tabs -->
-      <div class="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-slate-950 border border-slate-800 mb-4">
-        <button id="tab-local" class="py-2.5 rounded-xl text-xs sm:text-sm font-black bg-cyan-600 text-white shadow transition">
+      <div class="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-slate-950 border border-slate-800 mb-3">
+        <button id="tab-local" class="py-2 rounded-xl text-xs sm:text-sm font-black bg-cyan-600 text-white shadow transition">
           1人で遊ぶ (CPU乱闘)
         </button>
-        <button id="tab-online" class="py-2.5 rounded-xl text-xs sm:text-sm font-black text-slate-400 hover:text-white transition">
+        <button id="tab-online" class="py-2 rounded-xl text-xs sm:text-sm font-black text-slate-400 hover:text-white transition">
           通信対戦 (最大4人 P2P)
         </button>
       </div>
 
-      <!-- Compact Control Legend -->
-      <div class="grid grid-cols-2 gap-x-3 gap-y-1 text-left bg-slate-900/90 rounded-2xl p-3 border border-slate-800 mb-4 text-[11px] sm:text-xs">
+      <!-- Compact Control Legend (PC + Touch summary) -->
+      <div class="grid grid-cols-2 gap-x-3 gap-y-1 text-left bg-slate-900/90 rounded-2xl p-2.5 sm:p-3 border border-slate-800 mb-3 text-[10px] sm:text-xs">
         <div class="text-slate-400">移動 / ダッシュ</div>
-        <div class="font-bold text-slate-100">← → (1回:歩き / 2回:ダッシュ)</div>
+        <div class="font-bold text-slate-100">←→2回 / 左スティック強倒し</div>
         <div class="text-slate-400">ジャンプ / すり抜け</div>
-        <div class="font-bold text-slate-100">↑ (多段ジャンプ) / ↓ (急降下)</div>
-        <div class="text-slate-400">通常 / 上 / 下攻撃</div>
-        <div class="font-bold text-amber-300">Z (方向キー併用で上下攻撃)</div>
-        <div class="text-slate-400">スマッシュ強攻撃</div>
-        <div class="font-bold text-rose-400">方向キー2回 + Z (横・上・下)</div>
-        <div class="text-slate-400">特殊技 / 飛翔技(復帰)</div>
-        <div class="font-bold text-emerald-300">X (飛び道具) / ↑ + X (飛翔技)</div>
+        <div class="font-bold text-slate-100">↑・↓ / スティック上下弾き</div>
+        <div class="text-slate-400">通常 / スマッシュ強攻撃</div>
+        <div class="font-bold text-amber-300">Z (方向2回+Z / Zボタン弾き)</div>
+        <div class="text-slate-400">飛び道具 / 飛翔技(復帰)</div>
+        <div class="font-bold text-emerald-300">X / ↑+X (スマホは↑Bボタン)</div>
         <div class="text-slate-400">ガード / つかみ投げ</div>
-        <div class="font-bold text-sky-300">Space (ガード) / Space+Z or C</div>
+        <div class="font-bold text-sky-300">Space / GUARD・GRAB</div>
       </div>
 
       <!-- Panel A: Local CPU Mode -->
       <div id="panel-local">
-        <p class="text-xs text-slate-400 mb-4">
+        <p class="text-[11px] sm:text-xs text-slate-400 mb-3">
           次のロビー画面でキャラクター（4種）・ステージ（3種）・CPUの人数（最大4人乱闘）と強さを自由に選べます。
         </p>
-        <button id="btn-go-local-lobby" class="btn-glow w-full py-3.5 rounded-2xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white font-black text-base sm:text-lg tracking-wider shadow-xl transition transform active:scale-95">
+        <button id="btn-go-local-lobby" class="btn-glow w-full py-3 sm:py-3.5 rounded-2xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white font-black text-sm sm:text-lg tracking-wider shadow-xl transition transform active:scale-95">
           キャラ・ステージ選択へ →
         </button>
       </div>
 
       <!-- Panel B: Online / LAN Star WebRTC Entry -->
       <div id="panel-online" class="hidden">
-        <div class="bg-slate-900/95 rounded-2xl p-3.5 border border-slate-800 mb-3 text-left">
-          <div class="flex items-center justify-between gap-2 mb-2">
+        <div class="bg-slate-900/95 rounded-2xl p-3 border border-slate-800 mb-3 text-left">
+          <div class="flex items-center justify-between gap-2 mb-1.5">
             <label for="input-room-code" class="text-xs font-bold text-emerald-300">ルーム番号 (4桁)</label>
             <button id="btn-copy-invite-title" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[11px] font-bold text-slate-200 transition active:scale-95">
               🔗 招待リンクをコピー
@@ -261,26 +309,26 @@
           </div>
           <div class="flex items-center gap-2">
             <input id="input-room-code" type="text" inputmode="numeric" maxlength="4" pattern="[0-9]*" placeholder="1234"
-              class="w-full text-center smash-font text-2xl tracking-[0.28em] py-2 rounded-xl bg-slate-950 border border-slate-700 focus:border-emerald-400 focus:outline-none text-white" />
-            <button id="btn-random-room" title="番号を再生成" class="px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sm font-bold text-slate-300 transition active:scale-95">
+              class="w-full text-center smash-font text-2xl tracking-[0.28em] py-1.5 rounded-xl bg-slate-950 border border-slate-700 focus:border-emerald-400 focus:outline-none text-white" />
+            <button id="btn-random-room" title="番号を再生成" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sm font-bold text-slate-300 transition active:scale-95">
               🎲
             </button>
           </div>
-          <p class="text-[11px] text-slate-400 mt-2 leading-relaxed">
-            同じルーム番号でエントリーすると、1人目が<span class="text-blue-400 font-bold">1P(ホスト)</span>、2〜4人目が順番に参加します。2人しか揃わなくてもホスト操作でそのまま開始できます。
+          <p class="text-[10px] sm:text-[11px] text-slate-400 mt-1.5 leading-relaxed">
+            同じWi-Fiまたはテザリング環境で同じ番号を入力すると、PC・スマホ混在でも最大4人まで接続できます。
           </p>
         </div>
 
-        <div id="entry-status-box" class="hidden mb-3 px-3.5 py-2.5 rounded-xl bg-emerald-950/70 border border-emerald-500/40 text-xs font-bold text-emerald-200 flex items-center justify-center gap-2">
+        <div id="entry-status-box" class="hidden mb-3 px-3.5 py-2 rounded-xl bg-emerald-950/70 border border-emerald-500/40 text-xs font-bold text-emerald-200 flex items-center justify-center gap-2">
           <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-ping"></span>
           <span id="entry-status-text">ルームに接続中...</span>
         </div>
 
         <div class="flex gap-2">
-          <button id="btn-online-entry" class="btn-glow flex-1 py-3.5 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-white font-black text-base tracking-wider shadow-xl transition transform active:scale-95">
+          <button id="btn-online-entry" class="btn-glow flex-1 py-3 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-white font-black text-sm sm:text-base tracking-wider shadow-xl transition transform active:scale-95">
             ロビーへエントリー
           </button>
-          <button id="btn-online-cancel" class="hidden px-4 py-3.5 rounded-2xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 font-bold text-sm transition active:scale-95">
+          <button id="btn-online-cancel" class="hidden px-4 py-3 rounded-2xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 font-bold text-sm transition active:scale-95">
             中止
           </button>
         </div>
@@ -291,22 +339,22 @@
   <!-- ========================================================================= -->
   <!-- SCREEN 2: LOBBY (CHARACTER SELECT, STAGE SELECT, 2-4P SLOT SETUP)         -->
   <!-- ========================================================================= -->
-  <div id="lobby-overlay" class="hidden fixed inset-0 z-30 flex items-center justify-center bg-slate-950/88 backdrop-blur-md p-3 sm:p-5 overflow-y-auto custom-scroll">
-    <div class="max-w-5xl w-full rounded-3xl bg-gradient-to-b from-slate-900 to-slate-950 border border-slate-700/80 p-4 sm:p-6 shadow-2xl my-auto">
+  <div id="lobby-overlay" class="hidden fixed inset-0 z-30 flex items-center justify-center bg-slate-950/88 backdrop-blur-md p-2.5 sm:p-5 overflow-y-auto custom-scroll">
+    <div class="max-w-5xl w-full rounded-3xl bg-gradient-to-b from-slate-900 to-slate-950 border border-slate-700/80 p-3.5 sm:p-6 shadow-2xl my-auto">
       <!-- Lobby Header -->
-      <div class="flex flex-wrap items-center justify-between gap-2 pb-3 mb-4 border-b border-slate-800">
-        <div class="flex items-center gap-2.5">
-          <button id="btn-lobby-back" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-bold text-slate-200 transition">
+      <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5 mb-3 border-b border-slate-800">
+        <div class="flex items-center gap-2">
+          <button id="btn-lobby-back" class="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-bold text-slate-200 transition">
             ← タイトル
           </button>
           <div>
-            <h2 id="lobby-title" class="smash-font text-xl sm:text-2xl font-black text-white leading-none">BATTLE LOBBY</h2>
-            <p id="lobby-subtitle" class="text-[11px] text-slate-400 mt-0.5">キャラクターとステージを選択してください</p>
+            <h2 id="lobby-title" class="smash-font text-lg sm:text-2xl font-black text-white leading-none">BATTLE LOBBY</h2>
+            <p id="lobby-subtitle" class="text-[10px] sm:text-[11px] text-slate-400 mt-0.5">キャラクターとステージを選択してください</p>
           </div>
         </div>
 
         <!-- Online Room Share Box -->
-        <div id="lobby-room-bar" class="hidden flex items-center gap-2 px-3 py-1.5 rounded-xl bg-emerald-950/60 border border-emerald-500/40">
+        <div id="lobby-room-bar" class="hidden flex items-center gap-2 px-3 py-1 rounded-xl bg-emerald-950/60 border border-emerald-500/40">
           <span class="text-xs font-bold text-emerald-300">ROOM <span id="lobby-room-code" class="smash-font text-base tracking-widest text-white ml-1">----</span></span>
           <button id="btn-copy-invite-lobby" class="px-2.5 py-1 rounded-lg bg-emerald-700/80 hover:bg-emerald-600 text-[11px] font-bold text-white transition active:scale-95">
             🔗 招待URL
@@ -315,29 +363,29 @@
       </div>
 
       <!-- 4 Player Slots Grid -->
-      <div class="mb-4">
-        <div class="flex items-center justify-between mb-2">
-          <span class="text-xs font-extrabold uppercase tracking-wider text-slate-300">FIGHTERS (最大4人 · 空き枠はOFF / CPU切替可)</span>
+      <div class="mb-3">
+        <div class="flex items-center justify-between mb-1.5">
+          <span class="text-[11px] sm:text-xs font-extrabold uppercase tracking-wider text-slate-300">FIGHTERS (最大4人 · 空き枠はOFF / CPU切替可)</span>
           <span id="lobby-player-count" class="text-xs font-bold text-cyan-300">参加: 2体</span>
         </div>
-        <div id="lobby-slots-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"></div>
+        <div id="lobby-slots-grid" class="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3"></div>
       </div>
 
       <!-- Stage Selection Grid -->
-      <div class="mb-5">
-        <div class="flex items-center justify-between mb-2">
-          <span class="text-xs font-extrabold uppercase tracking-wider text-slate-300">STAGE SELECT</span>
-          <span id="lobby-stage-hint" class="text-[11px] text-slate-400">ホストがステージを選択します</span>
+      <div class="mb-4">
+        <div class="flex items-center justify-between mb-1.5">
+          <span class="text-[11px] sm:text-xs font-extrabold uppercase tracking-wider text-slate-300">STAGE SELECT</span>
+          <span id="lobby-stage-hint" class="text-[10px] sm:text-[11px] text-slate-400">ホストがステージを選択します</span>
         </div>
-        <div id="lobby-stages-grid" class="grid grid-cols-1 sm:grid-cols-3 gap-2.5"></div>
+        <div id="lobby-stages-grid" class="grid grid-cols-1 sm:grid-cols-3 gap-2"></div>
       </div>
 
       <!-- Bottom Action Bar -->
-      <div class="flex flex-col sm:flex-row items-center justify-between gap-3 pt-3 border-t border-slate-800">
-        <div id="lobby-footer-note" class="text-xs text-slate-300 font-semibold text-center sm:text-left">
+      <div class="flex flex-col sm:flex-row items-center justify-between gap-2.5 pt-2.5 border-t border-slate-800">
+        <div id="lobby-footer-note" class="text-[11px] sm:text-xs text-slate-300 font-semibold text-center sm:text-left">
           準備ができたら開始ボタンを押してください。
         </div>
-        <button id="btn-lobby-start" class="btn-glow w-full sm:w-auto px-8 py-3.5 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-slate-950 font-black text-base tracking-wider shadow-xl transition transform active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed">
+        <button id="btn-lobby-start" class="btn-glow w-full sm:w-auto px-7 py-3 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-slate-950 font-black text-sm sm:text-base tracking-wider shadow-xl transition transform active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed">
           このメンバーで開始！
         </button>
       </div>
@@ -348,15 +396,15 @@
   <!-- SCREEN 3: GAME OVER / RESULT OVERLAY                                      -->
   <!-- ========================================================================= -->
   <div id="gameover-overlay" class="hidden fixed inset-0 z-30 flex items-center justify-center bg-slate-950/75 backdrop-blur-sm p-4">
-    <div class="max-w-sm w-full rounded-3xl bg-gradient-to-b from-slate-900 to-slate-950 border-2 border-slate-700 p-7 text-center shadow-2xl">
-      <div class="smash-font text-4xl sm:text-5xl font-black text-amber-400 drop-shadow-[0_4px_12px_rgba(251,191,36,0.5)] mb-2">
+    <div class="max-w-sm w-full rounded-3xl bg-gradient-to-b from-slate-900 to-slate-950 border-2 border-slate-700 p-6 text-center shadow-2xl">
+      <div class="smash-font text-3xl sm:text-5xl font-black text-amber-400 drop-shadow-[0_4px_12px_rgba(251,191,36,0.5)] mb-2">
         GAME SET!
       </div>
-      <div id="winner-text" class="text-xl sm:text-2xl font-black text-white mb-6">
+      <div id="winner-text" class="text-lg sm:text-2xl font-black text-white mb-5">
         1P PLAYER WINS!
       </div>
-      <div class="flex flex-col gap-2.5">
-        <button id="btn-rematch" class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-slate-950 font-black text-base sm:text-lg tracking-wider shadow-xl transition transform active:scale-95">
+      <div class="flex flex-col gap-2">
+        <button id="btn-rematch" class="w-full py-3 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-slate-950 font-black text-sm sm:text-lg tracking-wider shadow-xl transition transform active:scale-95">
           REMATCH (もう一度対戦)
         </button>
         <button id="btn-gameover-lobby" class="w-full py-2.5 rounded-xl bg-indigo-900/90 hover:bg-indigo-800 border border-indigo-500/60 text-indigo-100 font-bold text-xs sm:text-sm transition">
