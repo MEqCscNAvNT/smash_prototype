@@ -8,6 +8,8 @@
   <script src="https://cdn.tailwindcss.com"></script>
   <!-- Three.js r128 -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <!-- PeerJS 1.5.4 for WebRTC DataChannel P2P -->
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <!-- Google Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -65,11 +67,11 @@
   <div class="fixed top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
     <div class="flex items-center gap-2 pointer-events-auto">
       <div class="px-3 py-1.5 rounded-xl bg-slate-900/80 border border-slate-700/80 backdrop-blur-md shadow-lg flex items-center gap-2">
-        <span class="w-2.5 h-2.5 rounded-full bg-cyan-400 animate-pulse"></span>
-        <span class="text-xs sm:text-sm font-extrabold tracking-wider text-slate-200">SMASH 2.5D</span>
+        <span id="status-dot" class="w-2.5 h-2.5 rounded-full bg-cyan-400 animate-pulse"></span>
+        <span id="mode-badge" class="text-xs sm:text-sm font-extrabold tracking-wider text-slate-200">SMASH 2.5D</span>
       </div>
       <!-- 3-Tier CPU Difficulty Selector -->
-      <div class="flex items-center rounded-xl bg-slate-900/90 border border-amber-500/50 p-0.5 backdrop-blur-md shadow-lg">
+      <div id="top-cpu-diff" class="flex items-center rounded-xl bg-slate-900/90 border border-amber-500/50 p-0.5 backdrop-blur-md shadow-lg">
         <span class="px-2 text-[11px] sm:text-xs font-bold text-amber-300/90">CPU</span>
         <button data-diff="WEAK" class="diff-btn px-2.5 py-1 rounded-lg text-xs font-extrabold text-slate-300 hover:text-white transition">弱</button>
         <button data-diff="NORMAL" class="diff-btn px-2.5 py-1 rounded-lg text-xs font-extrabold text-slate-300 hover:text-white transition">中</button>
@@ -87,7 +89,16 @@
       <button id="btn-reset" class="px-3 py-1.5 rounded-xl bg-rose-950/85 hover:bg-rose-900 border border-rose-500/50 text-rose-200 text-xs sm:text-sm font-bold backdrop-blur-md shadow-lg transition active:scale-95">
         リセット
       </button>
+      <button id="btn-title" class="px-3 py-1.5 rounded-xl bg-slate-900/85 hover:bg-slate-800 border border-slate-600 text-slate-200 text-xs sm:text-sm font-bold backdrop-blur-md shadow-lg transition active:scale-95">
+        タイトル
+      </button>
     </div>
+  </div>
+
+  <!-- Disconnect Notification Banner -->
+  <div id="disconnect-banner" class="hidden fixed top-16 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3 px-4 py-2.5 rounded-2xl bg-rose-950/95 border border-rose-500 text-rose-100 text-xs sm:text-sm font-bold shadow-2xl backdrop-blur-md">
+    <span>⚠️ 対戦相手との通信が切断されました</span>
+    <button id="btn-disconnect-title" class="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-black transition">タイトルへ戻る</button>
   </div>
 
   <!-- Compact Key Guide (Desktop) -->
@@ -122,10 +133,10 @@
       <div id="state-p1" class="text-[10px] text-blue-300/80 font-semibold truncate mt-1 text-right">READY</div>
     </div>
 
-    <!-- CPU Card -->
+    <!-- CPU / 2P Card -->
     <div id="hud-cpu" class="relative w-40 sm:w-52 rounded-2xl bg-gradient-to-br from-rose-950/90 via-slate-900/90 to-slate-950/95 border-2 border-rose-500/70 p-3 sm:p-4 shadow-2xl backdrop-blur-md">
       <div class="flex items-center justify-between mb-1">
-        <span class="px-2 py-0.5 rounded-md bg-rose-600 text-[10px] sm:text-xs font-black tracking-wider">CPU</span>
+        <span id="label-p2" class="px-2 py-0.5 rounded-md bg-rose-600 text-[10px] sm:text-xs font-black tracking-wider">CPU</span>
         <div id="stocks-cpu" class="flex items-center gap-1.5">
           <span class="w-3 h-3 sm:w-3.5 sm:h-3.5 rounded-full bg-rose-400 shadow-[0_0_8px_#fb7185]"></span>
           <span class="w-3 h-3 sm:w-3.5 sm:h-3.5 rounded-full bg-rose-400 shadow-[0_0_8px_#fb7185]"></span>
@@ -170,10 +181,27 @@
   </div>
 
   <!-- Start Screen Overlay -->
-  <div id="start-overlay" class="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/80 backdrop-blur-md p-4">
-    <div class="max-w-lg w-full rounded-3xl bg-gradient-to-b from-slate-900 to-slate-950 border border-slate-700/80 p-6 sm:p-7 text-center shadow-2xl">
+  <div id="start-overlay" class="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/85 backdrop-blur-md p-4">
+    <div class="max-w-lg w-full rounded-3xl bg-gradient-to-b from-slate-900 to-slate-950 border border-slate-700/80 p-5 sm:p-7 text-center shadow-2xl">
       <div class="inline-block px-3 py-1 rounded-full bg-cyan-500/15 border border-cyan-400/40 text-cyan-300 text-xs font-bold tracking-widest mb-2">
-      <div class="grid grid-cols-2 gap-x-3 gap-y-1.5 text-left bg-slate-900/90 rounded-2xl p-3.5 border border-slate-800 mb-4 text-xs">
+        THREE.JS 2.5D PLATFORM FIGHTER
+      </div>
+      <h1 class="smash-font text-2xl sm:text-3xl font-black text-white mb-4 tracking-wide">
+        SUPER SHAPE SMASH
+      </h1>
+
+      <!-- Mode Selection Tabs -->
+      <div class="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-slate-950 border border-slate-800 mb-4">
+        <button id="tab-cpu" class="py-2 rounded-xl text-xs sm:text-sm font-black bg-cyan-600 text-white shadow transition">
+          1人で遊ぶ (CPU戦)
+        </button>
+        <button id="tab-p2p" class="py-2 rounded-xl text-xs sm:text-sm font-black text-slate-400 hover:text-white transition">
+          2人通信対戦 (WebRTC)
+        </button>
+      </div>
+
+      <!-- Compact Control Legend -->
+      <div class="grid grid-cols-2 gap-x-3 gap-y-1 text-left bg-slate-900/90 rounded-2xl p-3 border border-slate-800 mb-4 text-[11px] sm:text-xs">
         <div class="text-slate-400">移動 / ダッシュ</div>
         <div class="font-bold text-slate-100">← → (1回:歩き / 2回:ダッシュ)</div>
         <div class="text-slate-400">ジャンプ / すり抜け</div>
@@ -188,19 +216,58 @@
         <div class="font-bold text-sky-300">Space (ガード) / Space+Z or C</div>
       </div>
 
-      <!-- Start Modal CPU Level Selector -->
-      <div class="flex items-center justify-between bg-slate-900/90 rounded-2xl px-4 py-2.5 border border-slate-800 mb-5">
-        <span class="text-xs font-bold text-amber-300">CPUの強さ</span>
-        <div class="flex items-center gap-1.5">
-          <button data-diff="WEAK" class="diff-btn px-3.5 py-1 rounded-lg text-xs font-extrabold text-slate-300 hover:text-white bg-slate-800 transition">弱</button>
-          <button data-diff="NORMAL" class="diff-btn px-3.5 py-1 rounded-lg text-xs font-extrabold text-slate-300 hover:text-white bg-slate-800 transition">中</button>
-          <button data-diff="STRONG" class="diff-btn px-3.5 py-1 rounded-lg text-xs font-extrabold bg-amber-500 text-slate-950 shadow transition">強</button>
+      <!-- Panel 1: CPU Mode -->
+      <div id="panel-cpu">
+        <div class="flex items-center justify-between bg-slate-900/90 rounded-2xl px-4 py-2.5 border border-slate-800 mb-4">
+          <span class="text-xs font-bold text-amber-300">CPUの強さ</span>
+          <div class="flex items-center gap-1.5">
+            <button data-diff="WEAK" class="diff-btn px-3.5 py-1 rounded-lg text-xs font-extrabold text-slate-300 hover:text-white bg-slate-800 transition">弱</button>
+            <button data-diff="NORMAL" class="diff-btn px-3.5 py-1 rounded-lg text-xs font-extrabold text-slate-300 hover:text-white bg-slate-800 transition">中</button>
+            <button data-diff="STRONG" class="diff-btn px-3.5 py-1 rounded-lg text-xs font-extrabold bg-amber-500 text-slate-950 shadow transition">強</button>
+          </div>
         </div>
+
+        <button id="btn-start" class="btn-glow w-full py-3.5 rounded-2xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white font-black text-base sm:text-lg tracking-wider shadow-xl transition transform active:scale-95">
+          BATTLE START!
+        </button>
       </div>
 
-      <button id="btn-start" class="btn-glow w-full py-3.5 rounded-2xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white font-black text-base sm:text-lg tracking-wider shadow-xl transition transform active:scale-95">
-        BATTLE START!
-      </button>
+      <!-- Panel 2: WebRTC P2P Matchmaking -->
+      <div id="panel-p2p" class="hidden">
+        <div class="bg-slate-900/95 rounded-2xl p-3.5 border border-slate-800 mb-3 text-left">
+          <div class="flex items-center justify-between gap-2 mb-2.5">
+            <label for="input-room-code" class="text-xs font-bold text-cyan-300">ルーム番号 (4桁)</label>
+            <button id="btn-copy-invite" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[11px] font-bold text-slate-200 transition active:scale-95">
+              🔗 招待リンクをコピー
+            </button>
+          </div>
+          <div class="flex items-center gap-2">
+            <input id="input-room-code" type="text" inputmode="numeric" maxlength="4" pattern="[0-9]*" placeholder="1234"
+              class="w-full text-center smash-font text-2xl tracking-[0.28em] py-2 rounded-xl bg-slate-950 border border-slate-700 focus:border-cyan-400 focus:outline-none text-white" />
+            <button id="btn-random-room" title="番号を再生成" class="px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sm font-bold text-slate-300 transition active:scale-95">
+              🎲
+            </button>
+          </div>
+          <p class="text-[11px] text-slate-400 mt-2 leading-relaxed">
+            同じルーム番号で「対戦エントリー」を押すと、1人目が<span class="text-blue-400 font-bold">1P(青)</span>、2人目が<span class="text-rose-400 font-bold">2P(赤)</span>に自動割り振りされます。
+          </p>
+        </div>
+
+        <!-- Matchmaking Status Banner -->
+        <div id="p2p-status-box" class="hidden mb-3 px-3.5 py-2.5 rounded-xl bg-cyan-950/70 border border-cyan-500/40 text-xs font-bold text-cyan-200 flex items-center justify-center gap-2">
+          <span class="w-2.5 h-2.5 rounded-full bg-cyan-400 animate-ping"></span>
+          <span id="p2p-status-text">接続準備中...</span>
+        </div>
+
+        <div class="flex gap-2">
+          <button id="btn-p2p-entry" class="btn-glow flex-1 py-3.5 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-white font-black text-base tracking-wider shadow-xl transition transform active:scale-95">
+            対戦エントリー
+          </button>
+          <button id="btn-p2p-cancel" class="hidden px-4 py-3.5 rounded-2xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 font-bold text-sm transition active:scale-95">
+            キャンセル
+          </button>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -213,9 +280,14 @@
       <div id="winner-text" class="text-xl sm:text-2xl font-black text-white mb-6">
         1P PLAYER WINS!
       </div>
-      <button id="btn-rematch" class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-slate-950 font-black text-base sm:text-lg tracking-wider shadow-xl transition transform active:scale-95">
-        REMATCH (もう一度対戦)
-      </button>
+      <div class="flex flex-col gap-2.5">
+        <button id="btn-rematch" class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-slate-950 font-black text-base sm:text-lg tracking-wider shadow-xl transition transform active:scale-95">
+          REMATCH (もう一度対戦)
+        </button>
+        <button id="btn-gameover-title" class="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 font-bold text-xs sm:text-sm transition">
+          タイトルへ戻る
+        </button>
+      </div>
     </div>
   </div>
 
@@ -356,9 +428,40 @@
         this.playTone(783.99, 783.99, 0.14, 'square', 0.2, 0.24);
         this.playTone(1046.5, 1046.5, 0.45, 'square', 0.25, 0.36);
       }
+
+      playByName(name, arg1 = false, arg2 = 0) {
+        if (name === 'jump') this.jump(arg1);
+        else if (name === 'swing') this.swing(arg1);
+        else if (name === 'hit') this.hit(arg1, arg2);
+        else if (name === 'ledgeGrab') this.ledgeGrab();
+        else if (name === 'shieldBlock') this.shieldBlock();
+        else if (name === 'shieldBreak') this.shieldBreak();
+        else if (name === 'grab') this.grab();
+        else if (name === 'specialShot') this.specialShot();
+        else if (name === 'upSpecial') this.upSpecial();
+        else if (name === 'ko') this.ko();
+        else if (name === 'gameSet') this.gameSet();
+      }
     }
 
     const sfx = new SoundFX();
+
+    function emitSound(name, arg1 = false, arg2 = 0) {
+      sfx.playByName(name, arg1, arg2);
+      if (typeof netManager !== 'undefined' && netManager && netManager.isHost()) {
+        netManager.queueEvent({ kind: 'sfx', name, arg1, arg2 });
+      }
+    }
+
+    function emitVFX(type, x, y, color = 0x38bdf8, count = 12, scale = 1.0) {
+      if (type === 'ring') spawnJumpRing(x, y, color);
+      else if (type === 'burst') spawnHitBurst(x, y, color, count, scale);
+      else if (type === 'kobeam') spawnKOBeam(x, y, color);
+
+      if (typeof netManager !== 'undefined' && netManager && netManager.isHost()) {
+        netManager.queueEvent({ kind: 'vfx', type, x, y, color, count, scale });
+      }
+    }
 
     // =========================================================================
     // 2. THREE.JS SCENE, LIGHTING & STAGE ("BATTLEFIELD" LAYOUT)
@@ -583,7 +686,7 @@
               const dist = Math.hypot(p.x - target.x, p.y - shieldCenterY);
               if (dist <= p.radius + shieldRadius) {
                 target.onShieldHit(p.damage, Math.sign(p.vx) || p.owner.facing);
-                spawnHitBurst(p.x, p.y, 0x38bdf8, 8, 0.85);
+                emitVFX('burst', p.x, p.y, 0x38bdf8, 8, 0.85);
                 remove = true;
                 break;
               }
@@ -1143,7 +1246,7 @@
         this.shieldHP -= dmg * 1.45;
         this.shieldStunFrames = 6;
         this.vx = pushDir * 3.8;
-        sfx.shieldBlock();
+        emitSound('shieldBlock');
         gameState.hitstopFrames = 4;
 
         if (this.shieldHP <= 0) {
@@ -1160,8 +1263,8 @@
         this.vx = 0;
         this.grounded = false;
         this.isDashing = false;
-        sfx.shieldBreak();
-        spawnHitBurst(this.x, this.y + 0.9, 0x38bdf8, 22, 1.6);
+        emitSound('shieldBreak');
+        emitVFX('burst', this.x, this.y + 0.9, 0x38bdf8, 22, 1.6);
         gameState.shakeIntensity = 0.65;
         triggerHudShake(this.id);
       }
@@ -1183,7 +1286,7 @@
 
         const data = ATTACK_DATA[type];
         if (type === 'upB') {
-          sfx.upSpecial();
+          emitSound('upSpecial');
           this.grounded = false;
           this.fastFalling = false;
           this.vy = 17.8;
@@ -1194,15 +1297,15 @@
           } else {
             this.vx = this.facing * 3.6;
           }
-          spawnJumpRing(this.x, this.y + 0.3, 0x34d399);
+          emitVFX('ring', this.x, this.y + 0.3, 0x34d399);
         } else if (type === 'grab') {
-          sfx.grab();
+          emitSound('grab');
         } else if (type === 'neutralB') {
-          sfx.swing(false);
+          emitSound('swing', false);
         } else {
-          sfx.swing(data.heavy);
+          emitSound('swing', data.heavy);
           if (data.heavy) {
-            spawnJumpRing(this.x, this.y + 0.6, 0xf97316);
+            emitVFX('ring', this.x, this.y + 0.6, 0xf97316);
           }
         }
       }
@@ -1230,8 +1333,8 @@
         this.attackType = null;
         this.hitboxMesh.visible = false;
         this.shieldMesh.visible = false;
-        sfx.ledgeGrab();
-        spawnJumpRing(ledge.x, ledge.y, 0xfacc15);
+        emitSound('ledgeGrab');
+        emitVFX('ring', ledge.x, ledge.y, 0xfacc15);
       }
 
       receiveHit(dmg, baseKB, kbGrowth, angleDeg, dirX, hitX, hitY, isHeavy = false) {
@@ -1265,8 +1368,8 @@
 
         const midX = (hitX + this.x) * 0.5;
         const midY = (hitY + this.y + 0.8) * 0.5;
-        spawnHitBurst(midX, midY, isBigHit ? 0xf97316 : 0xfef08a, isBigHit ? 18 : 11, isBigHit ? 1.45 : 1.0);
-        sfx.hit(isHeavy, this.damage);
+        emitVFX('burst', midX, midY, isBigHit ? 0xf97316 : 0xfef08a, isBigHit ? 18 : 11, isBigHit ? 1.45 : 1.0);
+        emitSound('hit', isHeavy, this.damage);
         triggerHudShake(this.id);
       }
 
@@ -1420,8 +1523,8 @@
             this.vy = 14.2;
             this.vx = -this.ledgeSide * 4.5;
             this.jumpsLeft = 1;
-            sfx.jump(false);
-            spawnJumpRing(this.x, this.y, 0x38bdf8);
+            emitSound('jump', false);
+            emitVFX('ring', this.x, this.y, 0x38bdf8);
           } else if (this.input.attackPressed || this.input.specialPressed) {
             this.x = this.ledgeSide === -1 ? -6.1 : 6.1;
             this.y = 0.0;
@@ -1495,8 +1598,8 @@
               this.vy = 14.0;
               this.grounded = false;
               this.jumpsLeft = 1;
-              sfx.jump(false);
-              spawnJumpRing(this.x, this.y, 0x38bdf8);
+              emitSound('jump', false);
+              emitVFX('ring', this.x, this.y, 0x38bdf8);
               this.clearPressedInputs();
               this.animate(dt);
               this.syncTransform();
@@ -1643,8 +1746,8 @@
               }
               this.fastFalling = false;
               this.jumpsLeft--;
-              sfx.jump(true);
-              spawnJumpRing(this.x, this.y, 0xa855f7);
+              emitSound('jump', true);
+              emitVFX('ring', this.x, this.y, 0xa855f7);
             }
           }
 
@@ -1660,8 +1763,8 @@
               this.grounded = false;
               this.fastFalling = false;
               this.jumpsLeft = Math.max(0, this.jumpsLeft - 1);
-              sfx.jump(false);
-              spawnJumpRing(this.x, this.y, 0x38bdf8);
+              emitSound('jump', false);
+              emitVFX('ring', this.x, this.y, 0x38bdf8);
             }
           }
 
@@ -1841,7 +1944,7 @@
 
           if (this.attackType === 'neutralB' && this.attackFrame >= atk.startup && !this.projectileSpawned) {
             this.projectileSpawned = true;
-            sfx.specialShot();
+            emitSound('specialShot');
             spawnProjectile(this);
           }
 
@@ -1871,8 +1974,8 @@
                   opponent.dizzyMesh.visible = false;
                   opponent.attackType = null;
                   opponent.hitboxMesh.visible = false;
-                  sfx.grab();
-                  spawnHitBurst(oppCenterX, oppCenterY, 0xc084fc, 10, 0.9);
+                  emitSound('grab');
+                  emitVFX('burst', oppCenterX, oppCenterY, 0xc084fc, 10, 0.9);
                 }
               } else if (opponent.state === 'shield') {
                 const shieldCenterY = opponent.y + 0.85;
@@ -1885,7 +1988,7 @@
                     : this.facing;
                   opponent.onShieldHit(atk.damage, dirX);
                   this.vx = -dirX * 2.8;
-                  spawnHitBurst((hx + opponent.x) * 0.5, (hy + shieldCenterY) * 0.5, 0x38bdf8, 10, 0.95);
+                  emitVFX('burst', (hx + opponent.x) * 0.5, (hy + shieldCenterY) * 0.5, 0x38bdf8, 10, 0.95);
                 }
               } else {
                 const oppCenterX = opponent.x;
@@ -2065,10 +2168,83 @@
       syncTransform() {
         this.root.position.set(this.x, this.y, this.zOffset);
       }
+
+      serializeState() {
+        return {
+          x: Math.round(this.x * 1000) / 1000,
+          y: Math.round(this.y * 1000) / 1000,
+          vx: Math.round(this.vx * 100) / 100,
+          vy: Math.round(this.vy * 100) / 100,
+          facing: this.facing,
+          damage: this.damage,
+          stocks: this.stocks,
+          grounded: this.grounded ? 1 : 0,
+          isDashing: this.isDashing ? 1 : 0,
+          state: this.state,
+          attackType: this.attackType,
+          attackFrame: Math.round(this.attackFrame * 10) / 10,
+          shieldHP: Math.round(this.shieldHP * 10) / 10,
+          invulnTimer: Math.round(this.invulnTimer * 100) / 100,
+          respawnVis: this.respawnPlatMesh.visible ? 1 : 0,
+          respawnX: this.respawnPlatMesh.position.x,
+          respawnY: this.respawnPlatMesh.position.y
+        };
+      }
+
+      applySerializedState(s, dt) {
+        const prevDamage = this.damage;
+        this.x = s.x;
+        this.y = s.y;
+        this.vx = s.vx;
+        this.vy = s.vy;
+        this.facing = s.facing;
+        this.damage = s.damage;
+        this.stocks = s.stocks;
+        this.grounded = !!s.grounded;
+        this.isDashing = !!s.isDashing;
+        this.state = s.state;
+        this.attackType = s.attackType;
+        this.attackFrame = s.attackFrame;
+        this.shieldHP = s.shieldHP;
+        this.invulnTimer = s.invulnTimer;
+
+        if (this.damage > prevDamage) {
+          triggerHudShake(this.id);
+        }
+
+        this.respawnPlatMesh.visible = !!s.respawnVis;
+        if (s.respawnVis) {
+          this.respawnPlatMesh.position.set(s.respawnX, s.respawnY, 0);
+        }
+
+        if (this.state === 'shield') {
+          this.shieldMesh.visible = true;
+          const sc = this.getShieldScale();
+          this.shieldMesh.scale.set(sc, sc, sc);
+        } else {
+          this.shieldMesh.visible = false;
+        }
+        this.dizzyMesh.visible = (this.state === 'dizzy' && this.grounded);
+
+        this.hitboxMesh.visible = false;
+        if (this.state === 'attack' && this.attackType && ATTACK_DATA[this.attackType]) {
+          const atk = ATTACK_DATA[this.attackType];
+          if (atk.radius > 0 && this.attackFrame >= atk.startup && this.attackFrame < atk.startup + atk.active) {
+            this.hitboxMesh.visible = true;
+            this.hitboxMesh.position.set(this.x + atk.offsetX * this.facing, this.y + atk.offsetY, 0.15);
+            this.hitboxMesh.scale.setScalar(atk.radius);
+            this.hitboxMesh.material.color.setHex(atk.color);
+          }
+        }
+
+        this.animTime += dt;
+        this.animate(dt);
+        this.syncTransform();
+      }
     }
 
     // =========================================================================
-    // 5. CHARACTER PUSHBOX / ANTI-OVERLAP SYSTEM (キャラ重なり防止)
+    // 5. CHARACTER PUSHBOX / ANTI-OVERLAP SYSTEM
     // =========================================================================
     function resolveCharacterCollision(f1, f2, dt) {
       const ignoreStates = ['ledge', 'respawn', 'grabbed', 'hitstun'];
@@ -2076,17 +2252,15 @@
         return;
       }
 
-      // Check vertical overlap (fighters are on roughly the same elevation)
       const dy = Math.abs(f1.y - f2.y);
       if (dy > 1.15) return;
 
       const minDist = 0.94;
-      let dx = f2.x - f1.x;
-      let absDx = Math.abs(dx);
+      const dx = f2.x - f1.x;
+      const absDx = Math.abs(dx);
 
       if (absDx >= minDist) return;
 
-      // Determine separation direction even if centers match identically
       const dir = absDx > 0.001 ? Math.sign(dx) : (f1.facing || 1);
       const overlap = minDist - absDx;
 
@@ -2094,7 +2268,6 @@
       const eitherDashing = f1.isDashing || f2.isDashing;
 
       if (bothGrounded && !eitherDashing) {
-        // Firm Smash-style pushbox on ground: allows walking into opponent to push them smoothly
         const pushForce = overlap * 24.0 * dt;
         const f1Moving = Math.abs(f1.vx) > 0.2;
         const f2Moving = Math.abs(f2.vx) > 0.2;
@@ -2112,17 +2285,14 @@
         f1.x -= dir * pushForce * f1Share;
         f2.x += dir * pushForce * f2Share;
 
-        // Prevent walking straight through stationary opponent
         if (f1.vx * dir > 0) f1.vx *= 0.82;
         if (f2.vx * dir < 0) f2.vx *= 0.82;
       } else {
-        // Softer spring separation while dashing or airborne so cross-ups feel fluid
         const softPush = overlap * 8.5 * dt;
         f1.x -= dir * softPush * 0.5;
         f2.x += dir * softPush * 0.5;
       }
 
-      // Clamp to stage edges so grounded fighters aren't pushed off-stage unintentionally
       if (f1.grounded && f1.y <= 0.05) {
         f1.x = Math.max(STAGE.main.left + 0.3, Math.min(STAGE.main.right - 0.3, f1.x));
       }
@@ -2135,80 +2305,69 @@
     }
 
     // =========================================================================
-    // 6. RULE-BASED CPU AI CONTROLLER (3 LEVELS: WEAK / NORMAL / STRONG)
+    // 6. 3-TIER RULE-BASED CPU AI CONTROLLER (弱 / 中 / 強)
     // =========================================================================
     class CPUController {
       constructor(cpuFighter, targetFighter) {
         this.cpu = cpuFighter;
         this.target = targetFighter;
-        this.difficulty = 'STRONG'; // 'WEAK' (弱), 'NORMAL' (中), 'STRONG' (強)
+        this.difficulty = 'STRONG'; // 'WEAK', 'NORMAL', 'STRONG'
         this.decisionTimer = 0;
         this.desiredDir = 0;
-        this.wantDash = false;
         this.wantJump = false;
         this.wantDown = false;
         this.wantShield = false;
+        this.shieldHoldTimer = 0;
         this.attackCooldown = 0;
-        this.upBUsedInAir = false;
+        this.throwTimer = 0;
       }
 
       setDifficulty(level) {
         this.difficulty = level;
-        return this.difficulty;
       }
 
-      getConfig() {
+      getParams() {
         if (this.difficulty === 'WEAK') {
           return {
-            decisionInterval: 0.44,
-            ledgeInterval: 0.55,
-            allowDash: false,
-            allowUpBRecovery: false,
-            shieldChance: 0.08,
-            grabChance: 0.0,
-            smashChance: 0.12,
-            projChance: 0.12,
-            idleChance: 0.32,
-            cooldownMult: 1.75
+            thinkInterval: 0.38,
+            attackCd: 1.05,
+            dashChance: 0.05,
+            guardChance: 0.08,
+            grabChance: 0.05,
+            smashChance: 0.15,
+            upBRecoverChance: 0.25,
+            projectileChance: 0.06
           };
         }
         if (this.difficulty === 'NORMAL') {
           return {
-            decisionInterval: 0.21,
-            ledgeInterval: 0.35,
-            allowDash: true,
-            dashThreshold: 5.2,
-            allowUpBRecovery: true,
-            upBChance: 0.55,
-            shieldChance: 0.34,
-            grabChance: 0.35,
-            smashChance: 0.42,
-            projChance: 0.22,
-            idleChance: 0.12,
-            cooldownMult: 1.15
+            thinkInterval: 0.2,
+            attackCd: 0.62,
+            dashChance: 0.35,
+            guardChance: 0.3,
+            grabChance: 0.25,
+            smashChance: 0.4,
+            upBRecoverChance: 0.72,
+            projectileChance: 0.14
           };
         }
-        // STRONG (強 - Original full-strength AI)
+        // STRONG
         return {
-          decisionInterval: 0.08,
-          ledgeInterval: 0.16,
-          allowDash: true,
-          dashThreshold: 3.6,
-          allowUpBRecovery: true,
-          upBChance: 1.0,
-          shieldChance: 0.72,
-          grabChance: 0.9,
-          smashChance: 0.75,
-          projChance: 0.28,
-          idleChance: 0.0,
-          cooldownMult: 0.65
+          thinkInterval: 0.08,
+          attackCd: 0.32,
+          dashChance: 0.75,
+          guardChance: 0.62,
+          grabChance: 0.68,
+          smashChance: 0.78,
+          upBRecoverChance: 0.98,
+          projectileChance: 0.22
         };
       }
 
       update(dt) {
         const c = this.cpu;
         const t = this.target;
-        const cfg = this.getConfig();
+        const p = this.getParams();
 
         c.input.left = false;
         c.input.right = false;
@@ -2216,30 +2375,18 @@
         c.input.down = false;
         c.input.shield = false;
 
-        if (c.grounded || c.state === 'ledge') {
-          this.upBUsedInAir = false;
-        }
-
         if (this.attackCooldown > 0) this.attackCooldown -= dt;
 
-        // 1. Grabbed State
-        if (c.state === 'grabbed') {
-          const mashRate = this.difficulty === 'STRONG' ? 0.35 : (this.difficulty === 'NORMAL' ? 0.16 : 0.04);
-          if (Math.random() < mashRate && c.grabbedBy) {
-            c.grabbedBy.grabTimer -= 0.08;
-          }
-          return;
-        }
-
-        // 2. Grabbing State
+        // 1. Grabbed Opponent -> Execute Throw
         if (c.state === 'grabbing') {
-          if (c.grabTimer < 0.95) {
-            if (t.damage > 95 && this.difficulty !== 'WEAK') {
+          this.throwTimer -= dt;
+          if (this.throwTimer <= 0) {
+            if (t.damage >= 95) {
               c.input.up = true;
-            } else if (c.x < -3.5) {
-              c.input.left = true;
-            } else if (c.x > 3.5) {
-              c.input.right = true;
+            } else if (c.x < -3.5 && c.facing === 1) {
+              c.input.left = true; // Back throw toward left blast zone
+            } else if (c.x > 3.5 && c.facing === -1) {
+              c.input.right = true; // Back throw toward right blast zone
             } else {
               c.input.attackPressed = true;
             }
@@ -2247,13 +2394,13 @@
           return;
         }
 
-        // 3. Ledge Hanging Decision
+        // 2. Ledge Hanging Getup
         if (c.state === 'ledge') {
           this.decisionTimer -= dt;
           if (this.decisionTimer <= 0) {
-            this.decisionTimer = cfg.ledgeInterval;
+            this.decisionTimer = p.thinkInterval * 1.4;
             const distToTarget = Math.abs(c.x - t.x);
-            if (distToTarget < 2.2 && this.difficulty !== 'WEAK') {
+            if (distToTarget < 2.2) {
               c.input.attackPressed = true;
             } else if (Math.random() < 0.45) {
               c.input.jumpPressed = true;
@@ -2265,37 +2412,31 @@
           return;
         }
 
-        // 4. Respawn Platform Exit
+        // 3. Respawn Platform Exit
         if (c.state === 'respawn') {
-          if (c.respawnTimer < 1.7) {
-            c.input.downPressed = true;
+          if (c.respawnTimer < 1.85) {
             c.input.down = true;
           }
           return;
         }
 
-        // 5. OFF-STAGE RECOVERY
+        // 4. Off-Stage Recovery (Double Jump + Up-B Rising Special)
         const offStageLeft = c.x < STAGE.main.left - 0.15;
         const offStageRight = c.x > STAGE.main.right + 0.15;
 
-        if ((offStageLeft || offStageRight) && !c.grounded && c.state !== 'helpless') {
-          if (offStageLeft) c.input.right = true;
-          if (offStageRight) c.input.left = true;
-
-          if (c.vy < -1.2 && c.y < -0.35 && c.jumpsLeft > 0) {
-            c.input.jumpPressed = true;
-            return;
+        if ((offStageLeft || offStageRight) && !c.grounded && c.state === 'normal') {
+          if (offStageLeft) {
+            c.input.right = true;
+            c.facing = 1;
+          } else {
+            c.input.left = true;
+            c.facing = -1;
           }
 
-          if (
-            cfg.allowUpBRecovery &&
-            c.jumpsLeft === 0 &&
-            c.y < -1.1 &&
-            !this.upBUsedInAir &&
-            c.state === 'normal'
-          ) {
-            this.upBUsedInAir = true;
-            if (Math.random() < cfg.upBChance) {
+          if (c.vy < -1.0 && c.y < -0.25) {
+            if (c.jumpsLeft > 0) {
+              c.input.jumpPressed = true;
+            } else if (c.y < -1.1 && Math.random() < p.upBRecoverChance) {
               c.input.up = true;
               c.input.specialPressed = true;
             }
@@ -2303,135 +2444,451 @@
           return;
         }
 
-        // 6. COMBAT, SHIELD, GRAB & PURSUIT
+        // 5. Shield Hold Timer
+        if (this.shieldHoldTimer > 0) {
+          this.shieldHoldTimer -= dt;
+          if (c.grounded && c.shieldHP > 22) {
+            c.input.shield = true;
+            return;
+          } else {
+            this.shieldHoldTimer = 0;
+          }
+        }
+
+        // 6. Neutral / Pursuit / Combat Decision
         this.decisionTimer -= dt;
         const dx = t.x - c.x;
         const dy = t.y - c.y;
         const absDx = Math.abs(dx);
 
         if (this.decisionTimer <= 0) {
-          this.decisionTimer = cfg.decisionInterval;
+          this.decisionTimer = p.thinkInterval;
           this.desiredDir = 0;
-          this.wantDash = false;
           this.wantJump = false;
           this.wantDown = false;
-          this.wantShield = false;
 
-          // Periodic hesitation for Weak/Normal levels
-          if (cfg.idleChance > 0 && Math.random() < cfg.idleChance) {
-            c.facing = dx >= 0 ? 1 : -1;
-          } else {
-            const incomingProj = projectiles.some(
-              (p) => p.owner !== c && Math.abs(p.x - c.x) < 3.4 && Math.abs(p.y - (c.y + 0.8)) < 1.4
-            );
-            const playerAttackingClose = t.state === 'attack' && absDx < 2.2 && Math.abs(dy) < 1.5;
+          // React defensively if opponent is attacking close by
+          if (
+            c.grounded &&
+            c.state === 'normal' &&
+            t.state === 'attack' &&
+            absDx < 2.2 &&
+            Math.abs(dy) < 1.4 &&
+            c.shieldHP > 35 &&
+            Math.random() < p.guardChance
+          ) {
+            this.shieldHoldTimer = 0.34;
+            c.input.shield = true;
+            return;
+          }
 
-            if (
-              c.grounded &&
-              c.shieldHP > 25 &&
-              ((incomingProj && Math.random() < cfg.shieldChance + 0.15) ||
-                (playerAttackingClose && Math.random() < cfg.shieldChance))
-            ) {
-              this.wantShield = true;
+          // Pursuit movement
+          if (absDx > 1.35) {
+            this.desiredDir = dx > 0 ? 1 : -1;
+            if (c.grounded && absDx > 3.6 && Math.random() < p.dashChance) {
+              c.isDashing = true;
             } else {
-              if (absDx > 1.35) {
-                this.desiredDir = dx > 0 ? 1 : -1;
-                this.wantDash = cfg.allowDash && absDx > cfg.dashThreshold;
+              c.isDashing = false;
+            }
+          } else {
+            c.isDashing = false;
+            c.facing = dx >= 0 ? 1 : -1;
+          }
+
+          // Platform navigation
+          if (dy > 1.65 && c.grounded) {
+            this.wantJump = true;
+          }
+          if (dy < -1.7 && c.grounded && c.y > 0.2) {
+            this.wantDown = true;
+          }
+
+          // Offensive actions
+          if (this.attackCooldown <= 0 && c.state === 'normal') {
+            if (absDx < 1.45 && Math.abs(dy) < 1.15) {
+              c.facing = dx >= 0 ? 1 : -1;
+              if (t.state === 'shield' && c.grounded && c.grabCooldown <= 0 && Math.random() < p.grabChance) {
+                c.input.grabPressed = true;
+                this.throwTimer = 0.22;
+                this.attackCooldown = p.attackCd;
+              } else if ((t.damage >= 72 || t.state === 'dizzy') && Math.random() < p.smashChance) {
+                c.input.smashDir = dx >= 0 ? 'right' : 'left';
+                c.input.attackPressed = true;
+                this.attackCooldown = p.attackCd * 1.25;
               } else {
-                c.facing = dx >= 0 ? 1 : -1;
-              }
-
-              if (dy > 1.6 && c.grounded) {
-                this.wantJump = true;
-              }
-
-              if (dy < -1.8 && c.grounded && c.y > 0.2) {
-                this.wantDown = true;
-              }
-
-              if (this.attackCooldown <= 0 && c.state === 'normal') {
-                if (absDx < 1.6 && Math.abs(dy) < 1.15) {
-                  c.facing = dx >= 0 ? 1 : -1;
-
-                  if (t.state === 'shield' && c.grounded && Math.random() < cfg.grabChance) {
-                    c.input.grabPressed = true;
-                    this.attackCooldown = 0.55 * cfg.cooldownMult;
-                  } else if (
-                    (t.damage >= 75 || t.state === 'dizzy') &&
-                    c.grounded &&
-                    Math.random() < cfg.smashChance
-                  ) {
-                    c.input.smashDir = dx >= 0 ? 'right' : 'left';
-                    c.input.attackPressed = true;
-                    this.attackCooldown = 0.68 * cfg.cooldownMult;
-                  } else if (dy < -0.5 && !c.grounded && this.difficulty !== 'WEAK') {
-                    c.input.down = true;
-                    c.input.attackPressed = true;
-                    this.attackCooldown = 0.58 * cfg.cooldownMult;
-                  } else {
-                    c.input.attackPressed = true;
-                    this.attackCooldown = 0.52 * cfg.cooldownMult;
-                  }
-                } else if (absDx < 1.15 && dy >= 1.1 && dy < 2.25 && this.difficulty !== 'WEAK') {
-                  c.input.up = true;
-                  c.input.attackPressed = true;
-                  this.attackCooldown = 0.58 * cfg.cooldownMult;
-                } else if (
-                  absDx > 4.5 &&
-                  absDx < 9.5 &&
-                  Math.abs(dy) < 1.2 &&
-                  c.grounded &&
-                  Math.random() < cfg.projChance
-                ) {
-                  c.facing = dx >= 0 ? 1 : -1;
-                  c.input.specialPressed = true;
-                  this.attackCooldown = 1.1 * cfg.cooldownMult;
+                if (Math.random() < 0.25 && c.grounded) {
+                  c.input.down = true;
                 }
+                c.input.attackPressed = true;
+                this.attackCooldown = p.attackCd;
               }
+            } else if (absDx < 1.15 && dy >= 1.1 && dy < 2.3) {
+              c.input.up = true;
+              if (t.damage >= 85 && c.grounded && Math.random() < p.smashChance) {
+                c.input.smashDir = 'up';
+              }
+              c.input.attackPressed = true;
+              this.attackCooldown = p.attackCd;
+            } else if (!c.grounded && dy < -1.1 && absDx < 1.0 && Math.random() < p.smashChance) {
+              // Meteor Down-Air attempt
+              c.input.down = true;
+              c.input.attackPressed = true;
+              this.attackCooldown = p.attackCd;
+            } else if (absDx > 4.5 && absDx < 10.5 && Math.abs(dy) < 1.2 && Math.random() < p.projectileChance) {
+              c.facing = dx >= 0 ? 1 : -1;
+              c.input.specialPressed = true;
+              this.attackCooldown = p.attackCd * 1.4;
             }
           }
         }
 
-        c.shield = this.wantShield;
-        c.input.shield = this.wantShield;
-
-        if (!this.wantShield) {
-          if (this.desiredDir === -1) {
-            c.input.left = true;
-            c.isDashing = this.wantDash;
-          } else if (this.desiredDir === 1) {
-            c.input.right = true;
-            c.isDashing = this.wantDash;
-          }
-        }
-
+        if (this.desiredDir === -1) c.input.left = true;
+        if (this.desiredDir === 1) c.input.right = true;
         if (this.wantJump) {
           c.input.jumpPressed = true;
           this.wantJump = false;
         }
         if (this.wantDown) {
-          c.input.downPressed = true;
           c.input.down = true;
+          c.input.downPressed = true;
           this.wantDown = false;
         }
       }
     }
 
     // =========================================================================
-    // 7. GAME INITIALIZATION, INPUT BINDING (KEYBOARD + GAMEPAD), HUD & LOOP
+    // 7. WEBRTC P2P MULTIPLAYER MANAGER (PEERJS CLOUD + DATA CHANNEL)
+    // =========================================================================
+    class WebRTCManager {
+      constructor() {
+        this.peer = null;
+        this.conn = null;
+        this.role = null; // 'host' (1P) or 'guest' (2P)
+        this.roomCode = '';
+        this.connected = false;
+        this.pendingEvents = [];
+        this.remoteInput = {
+          left: false,
+          right: false,
+          up: false,
+          down: false,
+          shield: false,
+          isDashing: false,
+          jumpPressed: false,
+          downPressed: false,
+          attackPressed: false,
+          specialPressed: false,
+          grabPressed: false,
+          smashDir: null
+        };
+        this.guestProjectileMeshes = [];
+      }
+
+      isP2P() {
+        return gameState.mode === 'p2p' && this.connected;
+      }
+
+      isHost() {
+        return this.isP2P() && this.role === 'host';
+      }
+
+      isGuest() {
+        return this.isP2P() && this.role === 'guest';
+      }
+
+      queueEvent(ev) {
+        if (this.isHost()) {
+          this.pendingEvents.push(ev);
+        }
+      }
+
+      enterRoom(roomCode, onStatus, onReady, onError) {
+        this.cleanup();
+        this.roomCode = roomCode;
+        const hostPeerId = `smash25d-ghp-${roomCode}-host`;
+
+        if (typeof Peer === 'undefined') {
+          onError('PeerJSライブラリの読み込みに失敗しました。通信環境を確認してください。');
+          return;
+        }
+
+        onStatus(`ルーム ${roomCode} を確認中...`);
+
+        const hostPeer = new Peer(hostPeerId, { debug: 0 });
+        this.peer = hostPeer;
+
+        hostPeer.on('open', () => {
+          this.role = 'host';
+          onStatus(`ルーム ${roomCode} で対戦相手を待機中...`);
+
+          hostPeer.on('connection', (conn) => {
+            if (this.conn) {
+              conn.close();
+              return;
+            }
+            this.conn = conn;
+            this.setupDataChannel(conn, onStatus, onReady);
+          });
+        });
+
+        hostPeer.on('error', (err) => {
+          if (err.type === 'unavailable-id') {
+            hostPeer.destroy();
+            this.role = 'guest';
+            onStatus(`1Pホストへ接続中... (ルーム ${roomCode})`);
+
+            const guestPeer = new Peer({ debug: 0 });
+            this.peer = guestPeer;
+
+            guestPeer.on('open', () => {
+              const conn = guestPeer.connect(hostPeerId, {
+                reliable: false,
+                serialization: 'json'
+              });
+              this.conn = conn;
+              this.setupDataChannel(conn, onStatus, onReady);
+            });
+
+            guestPeer.on('error', (gErr) => {
+              onError(`接続エラー: ${gErr.type || '通信に失敗しました'}`);
+            });
+          } else {
+            onError(`サーバー接続エラー: ${err.type || '時間をおいて再試行してください'}`);
+          }
+        });
+      }
+
+      setupDataChannel(conn, onStatus, onReady) {
+        let startedBattle = false;
+        const launchBattle = () => {
+          if (startedBattle) return;
+          startedBattle = true;
+          this.connected = true;
+          onStatus('マッチング成立！対戦開始！');
+          setTimeout(() => {
+            onReady(this.role, this.roomCode);
+          }, 250);
+        };
+
+        conn.on('open', () => {
+          if (this.role === 'guest') {
+            conn.send({ t: 'guest-ready' });
+            launchBattle();
+          } else {
+            onStatus('2Pプレイヤーが参加しました！開始中...');
+          }
+        });
+
+        conn.on('data', (msg) => {
+          if (!msg || typeof msg !== 'object') return;
+          if (msg.t === 'guest-ready' && this.role === 'host') {
+            conn.send({ t: 'match-start' });
+            launchBattle();
+          } else if (msg.t === 'match-start' && this.role === 'guest') {
+            launchBattle();
+          } else if (msg.t === 'in' && this.role === 'host') {
+            this.applyRemoteInputPacket(msg);
+          } else if (msg.t === 'st' && this.role === 'guest') {
+            this.applyHostStatePacket(msg);
+          } else if (msg.t === 'rematch') {
+            performLocalReset();
+          }
+        });
+
+        conn.on('close', () => {
+          if (this.connected) {
+            this.connected = false;
+            document.getElementById('disconnect-banner').classList.remove('hidden');
+          }
+        });
+
+        conn.on('error', () => {
+          if (this.connected) {
+            this.connected = false;
+            document.getElementById('disconnect-banner').classList.remove('hidden');
+          }
+        });
+      }
+
+      applyRemoteInputPacket(msg) {
+        this.remoteInput.left = !!msg.l;
+        this.remoteInput.right = !!msg.r;
+        this.remoteInput.up = !!msg.u;
+        this.remoteInput.down = !!msg.d;
+        this.remoteInput.shield = !!msg.sh;
+        this.remoteInput.isDashing = !!msg.da;
+        if (msg.jp) this.remoteInput.jumpPressed = true;
+        if (msg.dp) this.remoteInput.downPressed = true;
+        if (msg.ap) this.remoteInput.attackPressed = true;
+        if (msg.sp) this.remoteInput.specialPressed = true;
+        if (msg.gp) this.remoteInput.grabPressed = true;
+        if (msg.sm) this.remoteInput.smashDir = msg.sm;
+      }
+
+      feedRemoteInputToFighter(fighter) {
+        fighter.input.left = this.remoteInput.left;
+        fighter.input.right = this.remoteInput.right;
+        fighter.input.up = this.remoteInput.up;
+        fighter.input.down = this.remoteInput.down;
+        fighter.input.shield = this.remoteInput.shield;
+        if (this.remoteInput.isDashing) fighter.isDashing = true;
+        else if (!this.remoteInput.left && !this.remoteInput.right) fighter.isDashing = false;
+
+        if (this.remoteInput.jumpPressed) fighter.input.jumpPressed = true;
+        if (this.remoteInput.downPressed) fighter.input.downPressed = true;
+        if (this.remoteInput.attackPressed) fighter.input.attackPressed = true;
+        if (this.remoteInput.specialPressed) fighter.input.specialPressed = true;
+        if (this.remoteInput.grabPressed) fighter.input.grabPressed = true;
+        if (this.remoteInput.smashDir) fighter.input.smashDir = this.remoteInput.smashDir;
+
+        this.remoteInput.jumpPressed = false;
+        this.remoteInput.downPressed = false;
+        this.remoteInput.attackPressed = false;
+        this.remoteInput.specialPressed = false;
+        this.remoteInput.grabPressed = false;
+        this.remoteInput.smashDir = null;
+      }
+
+      sendGuestInput(localFighter) {
+        if (!this.isGuest() || !this.conn || !this.conn.open) return;
+        this.conn.send({
+          t: 'in',
+          l: localFighter.input.left ? 1 : 0,
+          r: localFighter.input.right ? 1 : 0,
+          u: localFighter.input.up ? 1 : 0,
+          d: localFighter.input.down ? 1 : 0,
+          sh: localFighter.input.shield ? 1 : 0,
+          da: localFighter.isDashing ? 1 : 0,
+          jp: localFighter.input.jumpPressed ? 1 : 0,
+          dp: localFighter.input.downPressed ? 1 : 0,
+          ap: localFighter.input.attackPressed ? 1 : 0,
+          sp: localFighter.input.specialPressed ? 1 : 0,
+          gp: localFighter.input.grabPressed ? 1 : 0,
+          sm: localFighter.input.smashDir || null
+        });
+        localFighter.clearPressedInputs();
+      }
+
+      sendHostState() {
+        if (!this.isHost() || !this.conn || !this.conn.open) return;
+        const projData = projectiles.map((p) => ({
+          x: Math.round(p.x * 100) / 100,
+          y: Math.round(p.y * 100) / 100,
+          c: p.owner.accentColor
+        }));
+
+        this.conn.send({
+          t: 'st',
+          p1: player1.serializeState(),
+          p2: cpuFighter.serializeState(),
+          pr: projData,
+          sh: Math.round(gameState.shakeIntensity * 100) / 100,
+          go: gameState.gameOver ? 1 : 0,
+          wn: gameState.winnerText || '',
+          ev: this.pendingEvents
+        });
+        this.pendingEvents = [];
+      }
+
+      applyHostStatePacket(msg) {
+        const dt = 1 / 60;
+        if (msg.p1) player1.applySerializedState(msg.p1, dt);
+        if (msg.p2) cpuFighter.applySerializedState(msg.p2, dt);
+
+        if (typeof msg.sh === 'number' && msg.sh > gameState.shakeIntensity) {
+          gameState.shakeIntensity = msg.sh;
+        }
+
+        this.syncGuestProjectiles(msg.pr || []);
+
+        if (Array.isArray(msg.ev)) {
+          for (const ev of msg.ev) {
+            if (ev.kind === 'sfx') {
+              sfx.playByName(ev.name, ev.arg1, ev.arg2);
+            } else if (ev.kind === 'vfx') {
+              if (ev.type === 'ring') spawnJumpRing(ev.x, ev.y, ev.color);
+              else if (ev.type === 'burst') spawnHitBurst(ev.x, ev.y, ev.color, ev.count, ev.scale);
+              else if (ev.type === 'kobeam') spawnKOBeam(ev.x, ev.y, ev.color);
+            }
+          }
+        }
+
+        updateHUD();
+
+        if (msg.go && !gameState.gameOver) {
+          gameState.gameOver = true;
+          document.getElementById('winner-text').textContent = msg.wn || 'GAME SET!';
+          document.getElementById('gameover-overlay').classList.remove('hidden');
+        } else if (!msg.go && gameState.gameOver) {
+          document.getElementById('gameover-overlay').classList.add('hidden');
+          gameState.gameOver = false;
+        }
+      }
+
+      syncGuestProjectiles(list) {
+        while (this.guestProjectileMeshes.length < list.length) {
+          const geo = new THREE.SphereGeometry(0.26, 12, 12);
+          const mat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+          const mesh = new THREE.Mesh(geo, mat);
+          scene.add(mesh);
+          this.guestProjectileMeshes.push(mesh);
+        }
+        for (let i = 0; i < this.guestProjectileMeshes.length; i++) {
+          const mesh = this.guestProjectileMeshes[i];
+          if (i < list.length) {
+            mesh.visible = true;
+            mesh.position.set(list[i].x, list[i].y, 0.1);
+            mesh.material.color.setHex(list[i].c || 0x38bdf8);
+          } else {
+            mesh.visible = false;
+          }
+        }
+      }
+
+      sendCommand(type) {
+        if (this.isP2P() && this.conn && this.conn.open) {
+          this.conn.send({ t: type });
+        }
+      }
+
+      cleanup() {
+        this.connected = false;
+        this.role = null;
+        this.pendingEvents = [];
+        this.syncGuestProjectiles([]);
+        if (this.conn) {
+          try { this.conn.close(); } catch (e) {}
+          this.conn = null;
+        }
+        if (this.peer) {
+          try { this.peer.destroy(); } catch (e) {}
+          this.peer = null;
+        }
+      }
+    }
+
+    const netManager = new WebRTCManager();
+
+    // =========================================================================
+    // 8. GAME INITIALIZATION, INPUT BINDING (KEYBOARD + GAMEPAD), HUD & LOOP
     // =========================================================================
     const player1 = new Fighter('p1', '1P PLAYER', 0x2563eb, 0x60a5fa, -3.5, 0.06);
     const cpuFighter = new Fighter('cpu', 'CPU', 0xe11d48, 0xfb7185, 3.5, -0.06);
     const cpuAI = new CPUController(cpuFighter, player1);
 
     const gameState = {
+      mode: 'cpu', // 'cpu' or 'p2p'
       started: false,
       gameOver: false,
+      winnerText: '',
       hitstopFrames: 0,
       shakeIntensity: 0
     };
 
-    // Double-tap direction tracking for Dash & Smash attacks
+    function getLocalFighter() {
+      return netManager.isGuest() ? cpuFighter : player1;
+    }
+
     const tapTracker = {
       lastDir: null,
       lastTime: 0,
@@ -2440,6 +2897,7 @@
     };
 
     function registerDirectionTap(dir) {
+      const localF = getLocalFighter();
       const now = performance.now();
       const isDoubleTap = tapTracker.lastDir === dir && (now - tapTracker.lastTime) < 250;
 
@@ -2447,11 +2905,11 @@
         tapTracker.activeSmashDir = dir;
         tapTracker.smashExpireTime = now + 220;
         if (dir === 'left' || dir === 'right') {
-          player1.isDashing = true;
+          localF.isDashing = true;
         }
       } else {
         if (dir === 'left' || dir === 'right') {
-          player1.isDashing = false;
+          localF.isDashing = false;
         }
       }
 
@@ -2462,11 +2920,13 @@
     // Keyboard Input Handling
     const keysDown = {};
     window.addEventListener('keydown', (e) => {
+      if (document.activeElement && document.activeElement.tagName === 'INPUT') return;
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
         e.preventDefault();
       }
       sfx.init();
 
+      const localF = getLocalFighter();
       const wasDown = !!keysDown[e.code];
       keysDown[e.code] = true;
 
@@ -2479,24 +2939,24 @@
         }
         if (e.code === 'ArrowUp' || e.code === 'KeyW') {
           registerDirectionTap('up');
-          player1.input.jumpPressed = true;
+          localF.input.jumpPressed = true;
         }
         if (e.code === 'ArrowDown' || e.code === 'KeyS') {
           registerDirectionTap('down');
-          player1.input.downPressed = true;
+          localF.input.downPressed = true;
         }
         if (e.code === 'KeyZ' || e.code === 'KeyJ') {
           if (tapTracker.activeSmashDir && performance.now() <= tapTracker.smashExpireTime) {
-            player1.input.smashDir = tapTracker.activeSmashDir;
+            localF.input.smashDir = tapTracker.activeSmashDir;
             tapTracker.activeSmashDir = null;
           }
-          player1.input.attackPressed = true;
+          localF.input.attackPressed = true;
         }
         if (e.code === 'KeyX' || e.code === 'KeyK') {
-          player1.input.specialPressed = true;
+          localF.input.specialPressed = true;
         }
         if (e.code === 'KeyC' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
-          player1.input.grabPressed = true;
+          localF.input.grabPressed = true;
         }
       }
       syncPlayerHeldInputs();
@@ -2528,6 +2988,7 @@
       const pad = pads && (pads[0] || pads[1] || pads[2] || pads[3]);
       if (!pad) return null;
 
+      const localF = getLocalFighter();
       const deadzone = 0.28;
       const axX = Math.abs(pad.axes[0] || 0) > deadzone ? pad.axes[0] : 0;
       const axY = Math.abs(pad.axes[1] || 0) > deadzone ? pad.axes[1] : 0;
@@ -2547,30 +3008,30 @@
       if (right && !prevPadState.right) registerDirectionTap('right');
       if ((up && !prevPadState.up) || (jumpBtn && !prevPadState.jump)) {
         if (up && !prevPadState.up) registerDirectionTap('up');
-        player1.input.jumpPressed = true;
+        localF.input.jumpPressed = true;
       }
       if (down && !prevPadState.down) {
         registerDirectionTap('down');
-        player1.input.downPressed = true;
+        localF.input.downPressed = true;
       }
       if (attackBtn && !prevPadState.attack) {
         if (Math.abs(axX) > 0.85) {
-          player1.input.smashDir = axX > 0 ? 'right' : 'left';
+          localF.input.smashDir = axX > 0 ? 'right' : 'left';
         } else if (tapTracker.activeSmashDir && performance.now() <= tapTracker.smashExpireTime) {
-          player1.input.smashDir = tapTracker.activeSmashDir;
+          localF.input.smashDir = tapTracker.activeSmashDir;
           tapTracker.activeSmashDir = null;
         }
-        player1.input.attackPressed = true;
+        localF.input.attackPressed = true;
       }
       if (specialBtn && !prevPadState.special) {
-        player1.input.specialPressed = true;
+        localF.input.specialPressed = true;
       }
       if (grabBtn && !prevPadState.grab) {
-        player1.input.grabPressed = true;
+        localF.input.grabPressed = true;
       }
 
       if (Math.abs(axX) > 0.78) {
-        player1.isDashing = true;
+        localF.isDashing = true;
       }
 
       prevPadState.left = left;
@@ -2586,11 +3047,12 @@
     }
 
     function syncPlayerHeldInputs(padHeld = null) {
-      player1.input.left = !!(keysDown['ArrowLeft'] || keysDown['KeyA'] || virtualHeld.left || (padHeld && padHeld.left));
-      player1.input.right = !!(keysDown['ArrowRight'] || keysDown['KeyD'] || virtualHeld.right || (padHeld && padHeld.right));
-      player1.input.up = !!(keysDown['ArrowUp'] || keysDown['KeyW'] || virtualHeld.up || (padHeld && padHeld.up));
-      player1.input.down = !!(keysDown['ArrowDown'] || keysDown['KeyS'] || virtualHeld.down || (padHeld && padHeld.down));
-      player1.input.shield = !!(keysDown['Space'] || virtualHeld.shield || (padHeld && padHeld.shield));
+      const localF = getLocalFighter();
+      localF.input.left = !!(keysDown['ArrowLeft'] || keysDown['KeyA'] || virtualHeld.left || (padHeld && padHeld.left));
+      localF.input.right = !!(keysDown['ArrowRight'] || keysDown['KeyD'] || virtualHeld.right || (padHeld && padHeld.right));
+      localF.input.up = !!(keysDown['ArrowUp'] || keysDown['KeyW'] || virtualHeld.up || (padHeld && padHeld.up));
+      localF.input.down = !!(keysDown['ArrowDown'] || keysDown['KeyS'] || virtualHeld.down || (padHeld && padHeld.down));
+      localF.input.shield = !!(keysDown['Space'] || virtualHeld.shield || (padHeld && padHeld.shield));
     }
 
     // Bind Virtual Touch/Mouse Controls
@@ -2599,27 +3061,28 @@
       const press = (ev) => {
         ev.preventDefault();
         sfx.init();
+        const localF = getLocalFighter();
         if (key === 'up') {
           registerDirectionTap('up');
-          player1.input.jumpPressed = true;
+          localF.input.jumpPressed = true;
           virtualHeld.up = true;
         } else if (key === 'down') {
           registerDirectionTap('down');
-          player1.input.downPressed = true;
+          localF.input.downPressed = true;
           virtualHeld.down = true;
         } else if (key === 'left' || key === 'right') {
           registerDirectionTap(key);
           virtualHeld[key] = true;
         } else if (key === 'attack') {
           if (tapTracker.activeSmashDir && performance.now() <= tapTracker.smashExpireTime) {
-            player1.input.smashDir = tapTracker.activeSmashDir;
+            localF.input.smashDir = tapTracker.activeSmashDir;
             tapTracker.activeSmashDir = null;
           }
-          player1.input.attackPressed = true;
+          localF.input.attackPressed = true;
         } else if (key === 'special') {
-          player1.input.specialPressed = true;
+          localF.input.specialPressed = true;
         } else if (key === 'grab') {
-          player1.input.grabPressed = true;
+          localF.input.grabPressed = true;
         } else if (key === 'shield') {
           virtualHeld.shield = true;
         }
@@ -2718,14 +3181,15 @@
         fighter.y > bz.top ||
         fighter.y < bz.bottom
       ) {
-        sfx.ko();
-        spawnKOBeam(fighter.x, fighter.y, fighter.primaryColor);
+        emitSound('ko');
+        emitVFX('kobeam', fighter.x, fighter.y, fighter.primaryColor);
         gameState.shakeIntensity = 0.75;
         fighter.stocks = Math.max(0, fighter.stocks - 1);
         updateHUD();
 
         if (fighter.stocks <= 0) {
-          endMatch(fighter === player1 ? 'CPU WINS!' : '1P PLAYER WINS!');
+          const p2Name = gameState.mode === 'p2p' ? '2P PLAYER' : 'CPU';
+          endMatch(fighter === player1 ? `${p2Name} WINS!` : '1P PLAYER WINS!');
         } else {
           fighter.spawn(0, 6.6, true);
         }
@@ -2734,16 +3198,19 @@
 
     function endMatch(winnerLabel) {
       gameState.gameOver = true;
-      sfx.gameSet();
+      gameState.winnerText = winnerLabel;
+      emitSound('gameSet');
       document.getElementById('winner-text').textContent = winnerLabel;
       document.getElementById('gameover-overlay').classList.remove('hidden');
     }
 
-    function resetMatch() {
+    function performLocalReset() {
       gameState.gameOver = false;
+      gameState.winnerText = '';
       gameState.hitstopFrames = 0;
       gameState.shakeIntensity = 0;
       clearAllProjectiles();
+      netManager.syncGuestProjectiles([]);
       player1.resetMatch();
       cpuFighter.resetMatch();
       lastStocksP1 = -1;
@@ -2752,11 +3219,174 @@
       document.getElementById('gameover-overlay').classList.add('hidden');
     }
 
+    function resetMatch() {
+      if (netManager.isGuest()) {
+        netManager.sendCommand('rematch');
+        return;
+      }
+      performLocalReset();
+      if (netManager.isHost()) {
+        netManager.sendCommand('rematch');
+      }
+    }
+
+    function returnToTitle() {
+      netManager.cleanup();
+      gameState.started = false;
+      gameState.gameOver = false;
+      gameState.mode = 'cpu';
+      document.getElementById('disconnect-banner').classList.add('hidden');
+      document.getElementById('gameover-overlay').classList.add('hidden');
+      document.getElementById('start-overlay').classList.remove('hidden');
+      document.getElementById('top-cpu-diff').classList.remove('hidden');
+      document.getElementById('mode-badge').textContent = 'SMASH 2.5D';
+      document.getElementById('label-p2').textContent = 'CPU';
+      resetP2PMatchmakingUI();
+      performLocalReset();
+    }
+
+    // Start Screen Tabs & WebRTC Matchmaking Controls
+    const tabCpuBtn = document.getElementById('tab-cpu');
+    const tabP2pBtn = document.getElementById('tab-p2p');
+    const panelCpu = document.getElementById('panel-cpu');
+    const panelP2p = document.getElementById('panel-p2p');
+    const inputRoomCode = document.getElementById('input-room-code');
+    const p2pStatusBox = document.getElementById('p2p-status-box');
+    const p2pStatusText = document.getElementById('p2p-status-text');
+    const btnP2pEntry = document.getElementById('btn-p2p-entry');
+    const btnP2pCancel = document.getElementById('btn-p2p-cancel');
+
+    function generateRandomRoomCode() {
+      return String(Math.floor(1000 + Math.random() * 9000));
+    }
+
+    function switchStartTab(mode) {
+      if (mode === 'cpu') {
+        tabCpuBtn.classList.add('bg-cyan-600', 'text-white', 'shadow');
+        tabCpuBtn.classList.remove('text-slate-400');
+        tabP2pBtn.classList.remove('bg-emerald-600', 'text-white', 'shadow');
+        tabP2pBtn.classList.add('text-slate-400');
+        panelCpu.classList.remove('hidden');
+        panelP2p.classList.add('hidden');
+      } else {
+        tabP2pBtn.classList.add('bg-emerald-600', 'text-white', 'shadow');
+        tabP2pBtn.classList.remove('text-slate-400');
+        tabCpuBtn.classList.remove('bg-cyan-600', 'text-white', 'shadow');
+        tabCpuBtn.classList.add('text-slate-400');
+        panelP2p.classList.remove('hidden');
+        panelCpu.classList.add('hidden');
+      }
+    }
+
+    function resetP2PMatchmakingUI() {
+      p2pStatusBox.classList.add('hidden');
+      btnP2pEntry.disabled = false;
+      btnP2pEntry.classList.remove('opacity-50', 'cursor-not-allowed');
+      btnP2pCancel.classList.add('hidden');
+    }
+
+    const urlParams = new URLSearchParams(window.location.search);
+    const queryRoom = (urlParams.get('room') || '').replace(/\D/g, '').slice(0, 4);
+    if (queryRoom.length === 4) {
+      inputRoomCode.value = queryRoom;
+      switchStartTab('p2p');
+    } else {
+      inputRoomCode.value = generateRandomRoomCode();
+    }
+
+    inputRoomCode.addEventListener('input', () => {
+      inputRoomCode.value = inputRoomCode.value.replace(/\D/g, '').slice(0, 4);
+    });
+
+    document.getElementById('btn-random-room').addEventListener('click', () => {
+      sfx.init();
+      inputRoomCode.value = generateRandomRoomCode();
+    });
+
+    document.getElementById('btn-copy-invite').addEventListener('click', () => {
+      sfx.init();
+      const code = inputRoomCode.value.padStart(4, '0');
+      inputRoomCode.value = code;
+      const inviteUrl = `${window.location.origin}${window.location.pathname}?room=${code}`;
+      const tempInput = document.createElement('input');
+      tempInput.value = inviteUrl;
+      document.body.appendChild(tempInput);
+      tempInput.select();
+      document.execCommand('copy');
+      document.body.removeChild(tempInput);
+
+      const btn = document.getElementById('btn-copy-invite');
+      const orig = btn.textContent;
+      btn.textContent = '✅ コピー完了!';
+      setTimeout(() => { btn.textContent = orig; }, 1800);
+    });
+
+    tabCpuBtn.addEventListener('click', () => {
+      sfx.init();
+      netManager.cleanup();
+      resetP2PMatchmakingUI();
+      switchStartTab('cpu');
+    });
+
+    tabP2pBtn.addEventListener('click', () => {
+      sfx.init();
+      switchStartTab('p2p');
+    });
+
+    btnP2pEntry.addEventListener('click', () => {
+      sfx.init();
+      const code = inputRoomCode.value.replace(/\D/g, '');
+      if (code.length !== 4) {
+        p2pStatusBox.classList.remove('hidden');
+        p2pStatusText.textContent = '4桁の数字を入力してください';
+        return;
+      }
+
+      btnP2pEntry.disabled = true;
+      btnP2pEntry.classList.add('opacity-50', 'cursor-not-allowed');
+      btnP2pCancel.classList.remove('hidden');
+      p2pStatusBox.classList.remove('hidden');
+
+      netManager.enterRoom(
+        code,
+        (statusMsg) => {
+          p2pStatusText.textContent = statusMsg;
+        },
+        (role, room) => {
+          gameState.mode = 'p2p';
+          gameState.started = true;
+          document.getElementById('start-overlay').classList.add('hidden');
+          document.getElementById('top-cpu-diff').classList.add('hidden');
+          const roleLabel = role === 'host' ? 'あなたは 1P(青)' : 'あなたは 2P(赤)';
+          document.getElementById('mode-badge').textContent = `ROOM ${room} | ${roleLabel}`;
+          document.getElementById('label-p2').textContent = '2P PLAYER';
+          performLocalReset();
+        },
+        (errMsg) => {
+          p2pStatusText.textContent = errMsg;
+          btnP2pEntry.disabled = false;
+          btnP2pEntry.classList.remove('opacity-50', 'cursor-not-allowed');
+        }
+      );
+    });
+
+    btnP2pCancel.addEventListener('click', () => {
+      sfx.init();
+      netManager.cleanup();
+      resetP2PMatchmakingUI();
+    });
+
     // UI Button Listeners
     document.getElementById('btn-start').addEventListener('click', () => {
       sfx.init();
+      netManager.cleanup();
+      gameState.mode = 'cpu';
       gameState.started = true;
       document.getElementById('start-overlay').classList.add('hidden');
+      document.getElementById('top-cpu-diff').classList.remove('hidden');
+      document.getElementById('mode-badge').textContent = 'SMASH 2.5D';
+      document.getElementById('label-p2').textContent = 'CPU';
+      performLocalReset();
     });
 
     document.getElementById('btn-rematch').addEventListener('click', () => {
@@ -2767,6 +3397,21 @@
     document.getElementById('btn-reset').addEventListener('click', () => {
       sfx.init();
       resetMatch();
+    });
+
+    document.getElementById('btn-title').addEventListener('click', () => {
+      sfx.init();
+      returnToTitle();
+    });
+
+    document.getElementById('btn-gameover-title').addEventListener('click', () => {
+      sfx.init();
+      returnToTitle();
+    });
+
+    document.getElementById('btn-disconnect-title').addEventListener('click', () => {
+      sfx.init();
+      returnToTitle();
     });
 
     // 3-Tier CPU Difficulty Buttons Sync
@@ -2867,22 +3512,36 @@
 
       bgRing.rotation.z += dt * 0.15;
 
-      if (gameState.started && !gameState.gameOver) {
+      if (gameState.started) {
         const padHeld = pollGamepad();
         syncPlayerHeldInputs(padHeld);
 
-        if (gameState.hitstopFrames > 0) {
-          gameState.hitstopFrames -= dt * 60;
-        } else {
-          cpuAI.update(dt);
-          player1.update(dt, cpuFighter);
-          cpuFighter.update(dt, player1);
-          resolveCharacterCollision(player1, cpuFighter, dt);
-          updateProjectiles(dt, [player1, cpuFighter]);
+        if (netManager.isGuest()) {
+          netManager.sendGuestInput(cpuFighter);
+        } else if (!gameState.gameOver) {
+          if (gameState.hitstopFrames > 0) {
+            gameState.hitstopFrames -= dt * 60;
+          } else {
+            if (netManager.isHost()) {
+              netManager.feedRemoteInputToFighter(cpuFighter);
+            } else {
+              cpuAI.update(dt);
+            }
+            player1.update(dt, cpuFighter);
+            cpuFighter.update(dt, player1);
+            resolveCharacterCollision(player1, cpuFighter, dt);
+            updateProjectiles(dt, [player1, cpuFighter]);
 
-          checkBlastZones(player1);
-          checkBlastZones(cpuFighter);
-          updateHUD();
+            checkBlastZones(player1);
+            checkBlastZones(cpuFighter);
+            updateHUD();
+          }
+
+          if (netManager.isHost()) {
+            netManager.sendHostState();
+          }
+        } else if (netManager.isHost()) {
+          netManager.sendHostState();
         }
       } else {
         player1.animate(dt);
@@ -2897,7 +3556,7 @@
     window.onload = function () {
       updateHUD();
       requestAnimationFrame(animate);
-    };　
+    };
   </script>
 </body>
 </html>
