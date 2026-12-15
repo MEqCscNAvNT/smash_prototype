@@ -1202,6 +1202,7 @@ const stickState = {
   touchId: null,
   originX: 0,
   originY: 0,
+  normY: 0,
   startTime: 0,
   jumpTriggered: false,
   downTriggered: false,
@@ -1222,6 +1223,7 @@ function updateVirtualStick(clientX, clientY) {
 
   const normX = clampedX / maxR;
   const normY = clampedY / maxR;
+  stickState.normY = normY;
   const elapsed = performance.now() - stickState.startTime;
 
   // Horizontal walk / dash
@@ -1267,6 +1269,7 @@ function updateVirtualStick(clientX, clientY) {
 
 function resetVirtualStick() {
   stickState.touchId = null;
+  stickState.normY = 0;
   stickState.jumpTriggered = false;
   stickState.downTriggered = false;
   stickState.dashTriggered = false;
@@ -1339,7 +1342,7 @@ window.addEventListener('mouseup', () => {
   }
 });
 
-// Right-side Action Buttons: Z (弱), S (強スマッシュ), X (特), Up-B, Guard, Grab
+// Right-side Action Buttons: Z (弱), S (強スマッシュ), X (特), Guard, Grab
 function bindSimpleActionBtn(el, onPress, onRelease = null) {
   let activeTouchId = null;
   el.addEventListener('touchstart', (ev) => {
@@ -1405,13 +1408,11 @@ bindSimpleActionBtn(document.getElementById('vbtn-smash'), () => {
 
 bindSimpleActionBtn(document.getElementById('vbtn-special'), () => {
   const localF = getLocalFighter();
-  if (localF) localF.input.specialPressed = true;
-});
-
-bindSimpleActionBtn(document.getElementById('vbtn-upb'), () => {
-  const localF = getLocalFighter();
   if (!localF) return;
-  localF.input.up = true;
+  // Slightly looser upward threshold (-0.30) so Up-B recovery triggers reliably without needing full jump tilt
+  if (virtualHeld.up || stickState.normY < -0.30) {
+    localF.input.up = true;
+  }
   localF.input.specialPressed = true;
 });
 
