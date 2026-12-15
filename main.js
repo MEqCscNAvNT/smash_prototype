@@ -10,8 +10,9 @@ const gameState = {
   mode: 'local',         // 'local' | 'online'
   gameOver: false,
   winnerText: '',
-  hitstopFrames: 0,
-  shakeIntensity: 0
+  shakeIntensity: 0,
+  finishZoomTimer: 0,
+  finishZoomTargetSlot: -1
 };
 
 const lobbyState = {
@@ -196,14 +197,92 @@ function emitSound(name, arg1 = false, arg2 = 0) {
   }
 }
 
-function emitVFX(type, x, y, color = 0x38bdf8, count = 12, scale = 1.0) {
+function dispatchVFXLocal(type, x, y, color = 0x38bdf8, count = 12, scale = 1.0) {
   if (type === 'ring') spawnJumpRing(x, y, color);
   else if (type === 'burst') spawnHitBurst(x, y, color, count, scale);
   else if (type === 'kobeam') spawnKOBeam(x, y, color);
+  else if (type === 'neontrail') spawnNeonTrail(x, y, color);
+  else if (type === 'speedlines') triggerSpeedLines();
+  else if (type === 'finishzoom') activateFinishZoomVisual(count);
+}
 
+function emitVFX(type, x, y, color = 0x38bdf8, count = 12, scale = 1.0) {
+  dispatchVFXLocal(type, x, y, color, count, scale);
   if (netManager && netManager.isHost()) {
     netManager.queueEvent({ kind: 'vfx', type, x, y, color, count, scale });
   }
+}
+
+// -----------------------------------------------------------------------------
+// VISUAL JUICE HELPERS (SpeedLines & Finish Zoom)
+// -----------------------------------------------------------------------------
+let speedLinesTimeout = null;
+function triggerSpeedLines() {
+  const el = document.getElementById('speed-lines-overlay');
+  if (!el) return;
+  el.classList.remove('hidden');
+  clearTimeout(speedLinesTimeout);
+  speedLinesTimeout = setTimeout(() => el.classList.add('hidden'), 210);
+}
+
+function activateFinishZoomVisual(targetSlot) {
+  gameState.finishZoomTimer = 0.42;
+  gameState.finishZoomTargetSlot = targetSlot;
+  canvas.classList.add('finish-zoom-active');
+  const fzOverlay = document.getElementById('finish-zoom-overlay');
+  if (fzOverlay) fzOverlay.classList.remove('hidden');
+  triggerSpeedLines();
+}
+
+function checkAndTriggerFinishZoom(victim, attacker) {
+  if (victim.finishZoomUsed || gameState.finishZoomTimer > 0) return;
+  const living = activeFighters.filter((f) => !f.eliminated);
+  // Trigger only in 1v1 (2 survivors left) when victim is on their last stock (1)
+  if (living.length !== 2 || victim.stocks !== 1) return;
+
+  // Forward-simulate victim trajectory for ~55 frames to predict guaranteed blast-zone KO
+  let sx = victim.x;
+  let sy = victim.y;
+  let svx = victim.vx;
+  let svy = victim.vy;
+  const grav = victim.charSpec.gravity;
+  const bz = currentStage.blastZones;
+  const st = currentStage.main;
+  const dtStep = 1 / 60;
+
+  for (let step = 0; step < 58; step++) {
+    svy -= grav * dtStep;
+    svx *= 0.965;
+    svy *= 0.975;
+    sx += svx * dtStep;
+    sy += svy * dtStep;
+
+    // If trajectory hits stage floor or side walls, KO is not guaranteed
+    if (
+      sy <= st.top && sy >= st.bottom &&
+      sx + victim.radius * 0.65 >= st.left &&
+      sx - victim.radius * 0.65 <= st.right
+    ) {
+      return;
+    }
+
+    if (sx < bz.left || sx > bz.right || sy > bz.top || sy < bz.bottom) {
+      victim.finishZoomUsed = true;
+      emitSound('finishZoom');
+      emitVFX('finishzoom', victim.x, victim.y, 0xef4444, victim.slotIndex, 1.0);
+      return;
+    }
+  }
+}
+
+function spawnNeonTrail(x, y, colorHex = 0x38bdf8) {
+  const mesh = new THREE.Mesh(
+    new THREE.RingGeometry(0.14, 0.36, 16),
+    new THREE.MeshBasicMaterial({ color: colorHex, side: THREE.DoubleSide, transparent: true, opacity: 0.92 })
+  );
+  mesh.position.set(x, y, -0.05);
+  scene.add(mesh);
+  vfxList.push({ type: 'neontrail', mesh, life: 0, maxLife: 0.34 });
 }
 
 function spawnProjectile(owner) {
@@ -233,14 +312,30 @@ function spawnProjectile(owner) {
     vy: 0,
     radius: spec.projRadius,
     damage: spec.projDmg,
-    baseKB: 4.8 * spec.kbMult,
-    kbGrowth: 0.06 * spec.kbMult,
-    angleDeg: 35,
+    baseKB: 3.4 * spec.kbMult,
+    kbGrowth: 0.04 * spec.kbMult,
+    angleDeg: 32,
     life: spec.projLife
   });
 }
 
 function updateProjectiles(dt, fighters) {
+  // 1. Projectile vs Projectile Clashing
+  for (let i = 0; i < projectiles.length; i++) {
+    const p1 = projectiles[i];
+    if (p1.life <= 0) continue;
+    for (let j = i + 1; j < projectiles.length; j++) {
+      const p2 = projectiles[j];
+      if (p2.life <= 0 || p1.owner === p2.owner) continue;
+      if (Math.hypot(p1.x - p2.x, p1.y - p2.y) <= p1.radius + p2.radius) {
+        p1.life = 0;
+        p2.life = 0;
+        emitSound('shieldBlock');
+        emitVFX('burst', (p1.x + p2.x) * 0.5, (p1.y + p2.y) * 0.5, 0xfef08a, 10, 0.9);
+      }
+    }
+  }
+
   for (let i = projectiles.length - 1; i >= 0; i--) {
     const p = projectiles[i];
     p.life -= dt;
@@ -254,6 +349,22 @@ function updateProjectiles(dt, fighters) {
     if (!remove) {
       for (const target of fighters) {
         if (!target || target === p.owner || target.eliminated) continue;
+
+        // 2. Melee Attack Hitbox Clanks / Destroys Opposing Projectiles
+        if (target.state === 'attack' && target.attackType && ATTACK_DATA[target.attackType]) {
+          const atk = ATTACK_DATA[target.attackType];
+          if (atk.radius > 0 && target.attackFrame >= atk.startup && target.attackFrame < atk.startup + atk.active) {
+            const hx = target.x + atk.offsetX * target.facing;
+            const hy = target.y + atk.offsetY;
+            if (Math.hypot(p.x - hx, p.y - hy) <= p.radius + atk.radius) {
+              emitSound('shieldBlock');
+              emitVFX('burst', p.x, p.y, 0xfef08a, 9, 0.85);
+              remove = true;
+              break;
+            }
+          }
+        }
+
         if (target.invulnTimer > 0 || target.state === 'respawn' || target.state === 'grabbed') continue;
 
         if (target.state === 'shield') {
@@ -261,7 +372,7 @@ function updateProjectiles(dt, fighters) {
           const shieldRadius = target.getShieldWorldRadius();
           const dist = Math.hypot(p.x - target.x, p.y - shieldCenterY);
           if (dist <= p.radius + shieldRadius) {
-            target.onShieldHit(p.damage, Math.sign(p.vx) || p.owner.facing);
+            target.onShieldHit(p.damage, Math.sign(p.vx) || p.owner.facing, null);
             emitVFX('burst', p.x, p.y, 0x38bdf8, 8, 0.85);
             remove = true;
             break;
@@ -271,7 +382,7 @@ function updateProjectiles(dt, fighters) {
           const dist = Math.hypot(p.x - target.x, p.y - oppCenterY);
           if (dist <= p.radius + target.radius * 1.1) {
             const dir = Math.sign(p.vx) || p.owner.facing;
-            target.receiveHit(p.damage, p.baseKB, p.kbGrowth, p.angleDeg, dir, p.x, p.y, p.damage >= 11);
+            target.receiveHit(p.damage, p.baseKB, p.kbGrowth, p.angleDeg, dir, p.x, p.y, false, p.owner, true, false);
             remove = true;
             break;
           }
@@ -395,6 +506,10 @@ function updateVFX(dt) {
     } else if (v.type === 'kobeam') {
       v.mesh.scale.set(1 - t * 0.7, 1, 1 - t * 0.7);
       v.mesh.material.opacity = (1 - t) * 0.92;
+    } else if (v.type === 'neontrail') {
+      const s = 1.15 - t * 0.85;
+      v.mesh.scale.set(s, s, 1);
+      v.mesh.material.opacity = (1 - t) * 0.9;
     }
   }
 }
@@ -533,11 +648,16 @@ function startBattleFromLobby() {
   gameState.screen = 'battle';
   gameState.gameOver = false;
   gameState.winnerText = '';
-  gameState.hitstopFrames = 0;
   gameState.shakeIntensity = 0;
 
   buildDynamicHUD();
   updateHUD();
+  gameState.finishZoomTimer = 0;
+  gameState.finishZoomTargetSlot = -1;
+  canvas.classList.remove('finish-zoom-active');
+  document.getElementById('finish-zoom-overlay').classList.add('hidden');
+  sfx.setBGMPinch(false);
+  sfx.startBGM();
 
   // Screen visibility
   document.getElementById('title-overlay').classList.add('hidden');
@@ -568,14 +688,50 @@ function startBattleFromLobby() {
 function performLocalRematch() {
   gameState.gameOver = false;
   gameState.winnerText = '';
-  gameState.hitstopFrames = 0;
   gameState.shakeIntensity = 0;
+  gameState.finishZoomTimer = 0;
+  gameState.finishZoomTargetSlot = -1;
+  canvas.classList.remove('finish-zoom-active');
+  document.getElementById('finish-zoom-overlay').classList.add('hidden');
+  sfx.setBGMPinch(false);
+  sfx.startBGM();
   clearAllProjectiles();
   netManager.syncGuestProjectiles([]);
   activeFighters.forEach((f) => f.resetMatch());
   Object.keys(lastStocksCache).forEach((k) => { lastStocksCache[k] = -1; });
   updateHUD();
   document.getElementById('gameover-overlay').classList.add('hidden');
+}
+
+function updateDangerEdgeIndicators() {
+  const bz = currentStage.blastZones;
+  const margin = 3.2;
+  let dLeft = false, dRight = false, dTop = false, dBottom = false;
+
+  for (const f of activeFighters) {
+    if (f.eliminated || f.state === 'respawn') continue;
+    const nearLeft = f.x < bz.left + margin;
+    const nearRight = f.x > bz.right - margin;
+    const nearTop = f.y > bz.top - margin && f.vy > 2.0;
+    const nearBottom = f.y < bz.bottom + margin;
+    const inDanger = nearLeft || nearRight || nearTop || nearBottom;
+
+    if (nearLeft) dLeft = true;
+    if (nearRight) dRight = true;
+    if (nearTop) dTop = true;
+    if (nearBottom) dBottom = true;
+
+    if (inDanger) {
+      f.wasInDanger = true;
+    } else if (f.wasInDanger && f.grounded) {
+      f.wasInDanger = false;
+    }
+  }
+
+  document.getElementById('danger-left').classList.toggle('hidden', !dLeft);
+  document.getElementById('danger-right').classList.toggle('hidden', !dRight);
+  document.getElementById('danger-top').classList.toggle('hidden', !dTop);
+  document.getElementById('danger-bottom').classList.toggle('hidden', !dBottom);
 }
 
 function checkBlastZonesAndVictory() {
@@ -588,6 +744,7 @@ function checkBlastZonesAndVictory() {
       emitSound('ko');
       emitVFX('kobeam', f.x, f.y, f.primaryColor);
       gameState.shakeIntensity = 0.75;
+      f.wasInDanger = false;
       f.stocks = Math.max(0, f.stocks - 1);
 
       if (f.stocks <= 0) {
@@ -599,9 +756,20 @@ function checkBlastZonesAndVictory() {
     }
   }
 
+  updateDangerEdgeIndicators();
+
   const survivors = activeFighters.filter((f) => !f.eliminated);
+  // Accelerate BGM tempo when any survivor is down to their last stock (1)
+  const anyLastStock = survivors.some((f) => f.stocks === 1);
+  sfx.setBGMPinch(anyLastStock);
+
   if (survivors.length <= 1 && activeFighters.length >= 2) {
     gameState.gameOver = true;
+    sfx.stopBGM();
+    document.getElementById('danger-left').classList.add('hidden');
+    document.getElementById('danger-right').classList.add('hidden');
+    document.getElementById('danger-top').classList.add('hidden');
+    document.getElementById('danger-bottom').classList.add('hidden');
     gameState.winnerText = survivors.length === 1
       ? `${survivors[0].label} (${survivors[0].charSpec.name}) WINS!`
       : 'DRAW GAME!';
@@ -1051,6 +1219,9 @@ function copyInviteLink(buttonEl) {
 }
 
 function returnToTitle() {
+  sfx.stopBGM();
+  canvas.classList.remove('finish-zoom-active');
+  document.getElementById('finish-zoom-overlay').classList.add('hidden');
   netManager.cleanup();
   clearAllProjectiles();
   clearFighters();
@@ -1062,6 +1233,9 @@ function returnToTitle() {
 }
 
 function returnToLobby() {
+  sfx.stopBGM();
+  canvas.classList.remove('finish-zoom-active');
+  document.getElementById('finish-zoom-overlay').classList.add('hidden');
   clearAllProjectiles();
   netManager.syncGuestProjectiles([]);
   clearFighters();
@@ -1258,7 +1432,15 @@ function updateCamera(dt) {
   let desiredTargetY = 2.2;
   let desiredZ = 22.0;
 
-  if (living.length > 0) {
+  const zoomTarget = gameState.finishZoomTimer > 0
+    ? activeFighters.find((f) => f.slotIndex === gameState.finishZoomTargetSlot && !f.eliminated)
+    : null;
+
+  if (zoomTarget) {
+    desiredX = Math.max(-18, Math.min(18, zoomTarget.x));
+    desiredTargetY = Math.max(-9, Math.min(15, zoomTarget.y + 0.8));
+    desiredZ = 10.8;
+  } else if (living.length > 0) {
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
     for (const f of living) {
       const cx = Math.max(-16, Math.min(16, f.x));
@@ -1311,9 +1493,20 @@ function animate(now) {
   requestAnimationFrame(animate);
   const rawDt = (now - lastTime) / 1000;
   lastTime = now;
-  const dt = Math.min(rawDt, 0.05);
+  const realDt = Math.min(rawDt, 0.05);
 
-  bgRing.rotation.z += dt * 0.15;
+  // Finish Zoom dramatic slow-motion dilation
+  let simDt = realDt;
+  if (gameState.finishZoomTimer > 0) {
+    gameState.finishZoomTimer = Math.max(0, gameState.finishZoomTimer - realDt);
+    simDt = realDt * 0.15;
+    if (gameState.finishZoomTimer === 0) {
+      canvas.classList.remove('finish-zoom-active');
+      document.getElementById('finish-zoom-overlay').classList.add('hidden');
+    }
+  }
+
+  bgRing.rotation.z += simDt * 0.15;
 
   if (gameState.screen === 'battle') {
     const padHeld = pollGamepad();
@@ -1321,31 +1514,28 @@ function animate(now) {
 
     if (netManager.isGuest()) {
       netManager.sendGuestInput(getLocalFighter());
+      updateDangerEdgeIndicators();
     } else if (!gameState.gameOver) {
-      if (gameState.hitstopFrames > 0) {
-        gameState.hitstopFrames -= dt * 60;
-      } else {
-        // Feed remote human inputs on Host
-        if (netManager.isHost()) {
-          for (const f of activeFighters) {
-            if (f.slotIndex > 0 && lobbyState.slots[f.slotIndex].type === 'human') {
-              netManager.feedRemoteInputToFighter(f);
-            }
+      // Feed remote human inputs on Host
+      if (netManager.isHost()) {
+        for (const f of activeFighters) {
+          if (f.slotIndex > 0 && lobbyState.slots[f.slotIndex].type === 'human') {
+            netManager.feedRemoteInputToFighter(f);
           }
         }
-        // Update CPUs
-        for (const ai of cpuControllers) {
-          ai.update(dt, activeFighters, currentStage);
-        }
-        // Update all active fighters
-        for (const f of activeFighters) {
-          f.update(dt, activeFighters, currentStage);
-        }
-        resolveAllCharacterCollisions(activeFighters, currentStage, dt);
-        updateProjectiles(dt, activeFighters);
-        checkBlastZonesAndVictory();
-        updateHUD();
       }
+      // Update CPUs
+      for (const ai of cpuControllers) {
+        ai.update(simDt, activeFighters, currentStage);
+      }
+      // Update all active fighters (each handles its own individual hitstop)
+      for (const f of activeFighters) {
+        f.update(simDt, activeFighters, currentStage);
+      }
+      resolveAllCharacterCollisions(activeFighters, currentStage, simDt);
+      updateProjectiles(simDt, activeFighters);
+      checkBlastZonesAndVictory();
+      updateHUD();
 
       if (netManager.isHost()) {
         netManager.sendHostState();
@@ -1355,8 +1545,8 @@ function animate(now) {
     }
   }
 
-  updateVFX(dt);
-  updateCamera(dt);
+  updateVFX(simDt);
+  updateCamera(realDt * (gameState.finishZoomTimer > 0 ? 2.4 : 1.0));
   renderer.render(scene, camera);
 }
 

@@ -34,6 +34,10 @@
       display: block;
       width: 100%;
       height: 100%;
+      transition: filter 0.08s ease-out;
+    }
+    #game-canvas.finish-zoom-active {
+      filter: contrast(2.1) saturate(2.6) sepia(0.55) hue-rotate(-32deg) brightness(1.08);
     }
     .smash-font {
       font-family: 'Black Ops One', 'Inter', sans-serif;
@@ -41,10 +45,10 @@
     }
     @keyframes damageShake {
       0%, 100% { transform: translate(0, 0) scale(1); }
-      20% { transform: translate(-5px, 3px) scale(1.1); }
-      40% { transform: translate(5px, -3px) scale(1.1); }
-      60% { transform: translate(-3px, -2px) scale(1.05); }
-      80% { transform: translate(3px, 2px) scale(1.05); }
+      20% { transform: translate(-6px, 4px) scale(1.12); }
+      40% { transform: translate(6px, -4px) scale(1.12); }
+      60% { transform: translate(-4px, -2px) scale(1.06); }
+      80% { transform: translate(4px, 2px) scale(1.06); }
     }
     .shake-hud {
       animation: damageShake 0.28s ease-out;
@@ -55,6 +59,22 @@
     }
     .btn-glow {
       animation: pulseGlow 2.2s infinite;
+    }
+    @keyframes dangerPulse {
+      0%, 100% { opacity: 0.35; transform: scale(0.96); }
+      50% { opacity: 1; transform: scale(1.05); }
+    }
+    .danger-blink {
+      animation: dangerPulse 0.22s infinite;
+    }
+    @keyframes lightningFlash {
+      0% { opacity: 0.95; transform: scale(1.08); }
+      25% { opacity: 0.4; transform: scale(1.0); }
+      50% { opacity: 0.92; transform: scale(1.04); }
+      100% { opacity: 0; transform: scale(1.0); }
+    }
+    .finish-lightning {
+      animation: lightningFlash 0.45s ease-out forwards;
     }
     .custom-scroll::-webkit-scrollbar {
       width: 6px;
@@ -70,6 +90,43 @@
   <!-- 3D WebGL Canvas -->
   <canvas id="game-canvas"></canvas>
 
+  <!-- Finish Zoom Red/Black Lightning Flash Overlay -->
+  <div id="finish-zoom-overlay" class="hidden fixed inset-0 z-10 pointer-events-none">
+    <div class="absolute inset-0 bg-gradient-to-tr from-red-950/55 via-transparent to-rose-600/45 mix-blend-hard-light"></div>
+    <svg class="w-full h-full finish-lightning" viewBox="0 0 1000 600" preserveAspectRatio="none">
+      <polygon points="0,0 1000,0 1000,600 0,600" fill="none" stroke="#ef4444" stroke-width="18" opacity="0.85"/>
+      <polyline points="120,0 240,210 175,235 310,600" fill="none" stroke="#ffffff" stroke-width="7" opacity="0.95"/>
+      <polyline points="120,0 240,210 175,235 310,600" fill="none" stroke="#ef4444" stroke-width="16" opacity="0.55"/>
+      <polyline points="860,0 740,240 815,270 670,600" fill="none" stroke="#ffffff" stroke-width="7" opacity="0.95"/>
+      <polyline points="860,0 740,240 815,270 670,600" fill="none" stroke="#ef4444" stroke-width="16" opacity="0.55"/>
+      <line x1="0" y1="300" x2="1000" y2="300" stroke="#fef08a" stroke-width="4" opacity="0.7"/>
+    </svg>
+    <div class="absolute top-1/4 left-1/2 -translate-x-1/2 smash-font text-4xl sm:text-6xl font-black text-red-500 tracking-widest drop-shadow-[0_0_24px_rgba(239,68,68,1)]">
+      GAME SET?!
+    </div>
+  </div>
+
+  <!-- Manga Speed Lines Flash Overlay (Smash / Meteor / Shield Break) -->
+  <div id="speed-lines-overlay" class="hidden fixed inset-0 z-10 pointer-events-none opacity-80"
+       style="background: radial-gradient(circle at center, transparent 42%, rgba(255,255,255,0.16) 72%, rgba(250,204,21,0.42) 100%); box-shadow: inset 0 0 70px rgba(249,115,22,0.65);">
+  </div>
+
+  <!-- Blast-Zone Edge DANGER!! Indicators -->
+  <div id="danger-overlay" class="fixed inset-0 z-10 pointer-events-none">
+    <div id="danger-left" class="hidden danger-blink fixed left-2 top-1/2 -translate-y-1/2 px-2.5 py-6 rounded-xl bg-red-600/85 border-2 border-yellow-300 shadow-[0_0_25px_#ef4444] text-center">
+      <div class="smash-font text-xs sm:text-sm font-black text-yellow-200 tracking-widest [writing-mode:vertical-rl]">DANGER!!</div>
+    </div>
+    <div id="danger-right" class="hidden danger-blink fixed right-2 top-1/2 -translate-y-1/2 px-2.5 py-6 rounded-xl bg-red-600/85 border-2 border-yellow-300 shadow-[0_0_25px_#ef4444] text-center">
+      <div class="smash-font text-xs sm:text-sm font-black text-yellow-200 tracking-widest [writing-mode:vertical-rl]">DANGER!!</div>
+    </div>
+    <div id="danger-top" class="hidden danger-blink fixed top-14 left-1/2 -translate-x-1/2 px-5 py-1 rounded-xl bg-red-600/85 border-2 border-yellow-300 shadow-[0_0_25px_#ef4444]">
+      <span class="smash-font text-xs sm:text-sm font-black text-yellow-200 tracking-widest">▲ DANGER!! ▲</span>
+    </div>
+    <div id="danger-bottom" class="hidden danger-blink fixed bottom-28 left-1/2 -translate-x-1/2 px-5 py-1 rounded-xl bg-red-600/85 border-2 border-yellow-300 shadow-[0_0_25px_#ef4444]">
+      <span class="smash-font text-xs sm:text-sm font-black text-yellow-200 tracking-widest">▼ DANGER!! ▼</span>
+    </div>
+  </div>
+
   <!-- Top Bar Controls (Visible during battle) -->
   <div id="battle-topbar" class="hidden fixed top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
     <div class="flex items-center gap-2 pointer-events-auto">
@@ -79,6 +136,9 @@
       </div>
       <div id="stage-badge" class="hidden sm:flex px-3 py-1.5 rounded-xl bg-slate-900/80 border border-slate-700/80 backdrop-blur-md text-xs font-bold text-cyan-300 shadow-lg">
         STAGE: BATTLEFIELD
+      </div>
+      <div id="bpm-badge" class="hidden md:flex px-2.5 py-1.5 rounded-xl bg-slate-900/80 border border-purple-500/40 backdrop-blur-md text-[11px] font-black text-purple-300 shadow-lg">
+        ♪ 132 BPM
       </div>
     </div>
 

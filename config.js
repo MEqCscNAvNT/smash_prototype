@@ -1,5 +1,5 @@
 // =============================================================================
-// config.js : ステージ定義・キャラクター定義・技データ・スロット色・効果音
+// config.js : ステージ定義・キャラクター定義・技データ・スロット色・効果音・シンセBGM
 // =============================================================================
 
 const SLOT_THEMES = [
@@ -8,6 +8,7 @@ const SLOT_THEMES = [
     tag: '1P',
     primary: 0x2563eb,
     accent: 0x60a5fa,
+    cssColor: '#60a5fa',
     badgeBg: 'bg-blue-600',
     border: 'border-blue-500/75',
     cardGrad: 'from-blue-950/90 via-slate-900/90 to-slate-950/95',
@@ -20,6 +21,7 @@ const SLOT_THEMES = [
     tag: '2P',
     primary: 0xe11d48,
     accent: 0xfb7185,
+    cssColor: '#fb7185',
     badgeBg: 'bg-rose-600',
     border: 'border-rose-500/75',
     cardGrad: 'from-rose-950/90 via-slate-900/90 to-slate-950/95',
@@ -32,6 +34,7 @@ const SLOT_THEMES = [
     tag: '3P',
     primary: 0xd97706,
     accent: 0xfbbf24,
+    cssColor: '#fbbf24',
     badgeBg: 'bg-amber-600',
     border: 'border-amber-500/75',
     cardGrad: 'from-amber-950/90 via-slate-900/90 to-slate-950/95',
@@ -44,6 +47,7 @@ const SLOT_THEMES = [
     tag: '4P',
     primary: 0x059669,
     accent: 0x34d399,
+    cssColor: '#34d399',
     badgeBg: 'bg-emerald-600',
     border: 'border-emerald-500/75',
     cardGrad: 'from-emerald-950/90 via-slate-900/90 to-slate-950/95',
@@ -69,21 +73,22 @@ const CHARACTER_LIST = [
     doubleJumpForce: 13.2,
     maxJumps: 2,
     gravity: 31.0,
-    weight: 1.0,       // 大きいほど吹っ飛びにくい
+    weight: 1.0,
     dmgMult: 1.0,
     kbMult: 1.0,
     upBForce: 17.8,
-    projSpeed: 15.5,
-    projRadius: 0.28,
-    projDmg: 7,
-    projLife: 1.15
+    projSpeed: 13.5,
+    projRadius: 0.25,
+    projDmg: 5,
+    projLife: 0.78,
+    maxProjectiles: 1
   },
   {
     id: 'speed',
     name: 'ストライカー',
     enName: 'STRIKER',
     role: 'スピード型',
-    desc: '超高速ダッシュと速い弾で翻弄。軽量ゆえ吹っ飛びやすい。',
+    desc: '超高速ダッシュと連射できる速い弾で翻弄。軽量ゆえ吹っ飛びやすい。',
     stats: { speed: 5, power: 2, weight: 2, air: 4 },
     shape: 'slim',
     walkSpeed: 8.0,
@@ -97,10 +102,11 @@ const CHARACTER_LIST = [
     dmgMult: 0.9,
     kbMult: 0.94,
     upBForce: 18.8,
-    projSpeed: 21.0,
-    projRadius: 0.2,
-    projDmg: 5,
-    projLife: 0.95
+    projSpeed: 17.5,
+    projRadius: 0.19,
+    projDmg: 4,
+    projLife: 0.65,
+    maxProjectiles: 2
   },
   {
     id: 'power',
@@ -121,10 +127,11 @@ const CHARACTER_LIST = [
     dmgMult: 1.25,
     kbMult: 1.22,
     upBForce: 16.6,
-    projSpeed: 10.5,
-    projRadius: 0.44,
-    projDmg: 12,
-    projLife: 1.45
+    projSpeed: 9.8,
+    projRadius: 0.38,
+    projDmg: 9,
+    projLife: 0.95,
+    maxProjectiles: 1
   },
   {
     id: 'floaty',
@@ -145,10 +152,11 @@ const CHARACTER_LIST = [
     dmgMult: 0.96,
     kbMult: 1.02,
     upBForce: 19.2,
-    projSpeed: 14.0,
-    projRadius: 0.3,
-    projDmg: 6,
-    projLife: 1.25
+    projSpeed: 12.2,
+    projRadius: 0.26,
+    projDmg: 5,
+    projLife: 0.85,
+    maxProjectiles: 1
   }
 ];
 
@@ -281,7 +289,7 @@ const ATTACK_DATA = {
   },
   neutralB: {
     name: 'ENERGY SHOT',
-    startup: 8, active: 4, recovery: 13,
+    startup: 8, active: 4, recovery: 14,
     damage: 0, baseKB: 0, kbGrowth: 0, angleDeg: 0,
     radius: 0, offsetX: 0, offsetY: 0, heavy: false, color: 0x10b981
   },
@@ -293,19 +301,23 @@ const ATTACK_DATA = {
   },
   grab: {
     name: 'GRAB',
-    startup: 4, active: 5, recovery: 14,
+    startup: 5, active: 5, recovery: 15,
     damage: 0, baseKB: 0, kbGrowth: 0, angleDeg: 0,
     radius: 0.65, offsetX: 0.88, offsetY: 0.85, heavy: false, color: 0xc084fc
   }
 };
 
 // =============================================================================
-// PROCEDURAL WEB AUDIO SYNTHESIZER (NO EXTERNAL AUDIO ASSETS)
+// PROCEDURAL WEB AUDIO SYNTHESIZER + ELECTRO STEP SEQUENCER BGM
 // =============================================================================
 class SoundFX {
   constructor() {
     this.ctx = null;
     this.muted = false;
+    this.bgmRunning = false;
+    this.bgmPinch = false;
+    this.bgmStep = 0;
+    this.bgmTimer = null;
   }
 
   init() {
@@ -341,7 +353,7 @@ class SoundFX {
     osc.stop(now + duration);
   }
 
-  playNoise(duration, volume = 0.25, filterFreq = 900) {
+  playNoise(duration, volume = 0.25, filterFreq = 900, filterType = 'lowpass') {
     if (this.muted || !this.ctx) return;
     const bufferSize = Math.floor(this.ctx.sampleRate * duration);
     const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
@@ -353,7 +365,7 @@ class SoundFX {
     noise.buffer = buffer;
 
     const filter = this.ctx.createBiquadFilter();
-    filter.type = 'lowpass';
+    filter.type = filterType;
     filter.frequency.setValueAtTime(filterFreq, this.ctx.currentTime);
 
     const gain = this.ctx.createGain();
@@ -392,6 +404,15 @@ class SoundFX {
     }
   }
 
+  finishZoom() {
+    // Deep Smash-style sub-bass earthquake + lightning crackle
+    this.playTone(62, 24, 0.55, 'sine', 0.45);
+    this.playTone(110, 32, 0.48, 'sawtooth', 0.34);
+    this.playNoise(0.45, 0.38, 420, 'lowpass');
+    this.playNoise(0.24, 0.28, 3200, 'highpass');
+    this.playTone(1480, 420, 0.22, 'square', 0.18, 0.04);
+  }
+
   ledgeGrab() { this.playTone(520, 780, 0.09, 'sine', 0.16); }
 
   shieldBlock() {
@@ -426,10 +447,82 @@ class SoundFX {
     this.playTone(1046.5, 1046.5, 0.45, 'square', 0.25, 0.36);
   }
 
+  // ---------------------------------------------------------------------------
+  // PROCEDURAL SYNTH ELECTRO BEAT (132 BPM -> 165 BPM IN PINCH LAST STOCK)
+  // ---------------------------------------------------------------------------
+  startBGM() {
+    if (this.bgmRunning) return;
+    this.bgmRunning = true;
+    this.bgmStep = 0;
+    this.scheduleNextBGMStep();
+  }
+
+  stopBGM() {
+    this.bgmRunning = false;
+    if (this.bgmTimer) {
+      clearTimeout(this.bgmTimer);
+      this.bgmTimer = null;
+    }
+  }
+
+  setBGMPinch(isPinch) {
+    if (this.bgmPinch !== isPinch) {
+      this.bgmPinch = isPinch;
+      const badge = document.getElementById('bpm-badge');
+      if (badge) {
+        badge.textContent = isPinch ? '🔥 165 BPM PINCH!' : '♪ 132 BPM';
+        badge.classList.toggle('text-rose-300', isPinch);
+        badge.classList.toggle('border-rose-500/70', isPinch);
+        badge.classList.toggle('text-purple-300', !isPinch);
+      }
+    }
+  }
+
+  scheduleNextBGMStep() {
+    if (!this.bgmRunning) return;
+    const bpm = this.bgmPinch ? 165 : 132;
+    const stepMs = (60 / bpm / 4) * 1000; // 16th note interval
+
+    if (!this.muted && this.ctx && this.ctx.state === 'running') {
+      const s = this.bgmStep % 16;
+      const keyShift = this.bgmPinch ? Math.pow(2, 1 / 12) : 1.0;
+
+      // Four-on-the-floor kick on steps 0, 4, 8, 12
+      if (s % 4 === 0) {
+        this.playTone(125, 38, 0.11, 'sine', 0.14);
+      }
+      // Snare / Clap on 4, 12
+      if (s === 4 || s === 12) {
+        this.playNoise(0.08, 0.085, 2400, 'highpass');
+      }
+      // Off-beat hi-hat on 2, 6, 10, 14
+      if (s % 4 === 2) {
+        this.playNoise(0.035, 0.04, 6500, 'highpass');
+      }
+      // Driving electro bassline (E minor pentatonic groove)
+      const bassNotes = [82.41, 82.41, 164.81, 82.41, 98.0, 98.0, 110.0, 98.0,
+                         82.41, 82.41, 146.83, 123.47, 110.0, 98.0, 123.47, 146.83];
+      const bf = bassNotes[s] * keyShift;
+      this.playTone(bf, bf * 0.98, 0.11, 'sawtooth', 0.048);
+
+      // Lead arpeggio accents
+      const leadNotes = [329.63, 0, 392.0, 493.88, 0, 392.0, 587.33, 493.88,
+                         329.63, 0, 440.0, 493.88, 659.25, 0, 587.33, 493.88];
+      if (leadNotes[s] > 0) {
+        const lf = leadNotes[s] * keyShift;
+        this.playTone(lf, lf, 0.09, 'triangle', this.bgmPinch ? 0.055 : 0.04);
+      }
+    }
+
+    this.bgmStep++;
+    this.bgmTimer = setTimeout(() => this.scheduleNextBGMStep(), stepMs);
+  }
+
   playByName(name, arg1 = false, arg2 = 0) {
     if (name === 'jump') this.jump(arg1);
     else if (name === 'swing') this.swing(arg1);
     else if (name === 'hit') this.hit(arg1, arg2);
+    else if (name === 'finishZoom') this.finishZoom();
     else if (name === 'ledgeGrab') this.ledgeGrab();
     else if (name === 'shieldBlock') this.shieldBlock();
     else if (name === 'shieldBreak') this.shieldBreak();

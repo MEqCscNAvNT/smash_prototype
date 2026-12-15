@@ -275,6 +275,13 @@ class Fighter {
     this.grabbedBy = null;
     this.grabTarget = null;
     this.grabCooldown = 0;
+    this.throwAnimTimer = 0;
+    this.pendingThrowDir = null;
+    this.regrabInvulnTimer = 0;
+    this.canGetLedgeInvuln = true;
+    this.ledgeInvulnCooldown = 0;
+    this.wasInDanger = false;
+    this.finishZoomUsed = false;
 
     this.state = withRespawnPlatform ? 'respawn' : 'normal';
     this.respawnTimer = withRespawnPlatform ? 2.4 : 0;
@@ -287,6 +294,8 @@ class Fighter {
     this.hitboxMesh.visible = false;
 
     this.hitstunFrames = 0;
+    this.hitstopFrames = 0;
+    this.hitstopShake = 0;
     this.ledgeSide = 0;
     this.ledgeCooldown = 0;
     this.animTime = 0;
@@ -308,12 +317,20 @@ class Fighter {
     return 1.18 * this.getShieldScale();
   }
 
-  onShieldHit(dmg, pushDir) {
+  onShieldHit(dmg, pushDir, attacker = null) {
     this.shieldHP -= dmg * 1.45;
     this.shieldStunFrames = 6;
     this.vx = pushDir * 3.8;
+    this.canGetLedgeInvuln = true;
+    this.ledgeInvulnCooldown = 0;
     emitSound('shieldBlock');
-    gameState.hitstopFrames = 4;
+
+    const blockFrames = Math.max(3, Math.min(9, Math.floor(3 + dmg * 0.25)));
+    this.hitstopFrames = blockFrames;
+    this.hitstopShake = 0.06;
+    if (attacker && !attacker.eliminated) {
+      attacker.hitstopFrames = Math.max(attacker.hitstopFrames, blockFrames);
+    }
 
     if (this.shieldHP <= 0) {
       this.triggerShieldBreak();
@@ -322,6 +339,8 @@ class Fighter {
 
   triggerShieldBreak() {
     this.shieldHP = 0;
+    this.hitstopFrames = 0;
+    this.hitstopShake = 0;
     this.shieldMesh.visible = false;
     this.state = 'dizzy';
     this.dizzyTimer = 3.2;
@@ -329,8 +348,11 @@ class Fighter {
     this.vx = 0;
     this.grounded = false;
     this.isDashing = false;
+    this.canGetLedgeInvuln = true;
+    this.ledgeInvulnCooldown = 0;
     emitSound('shieldBreak');
     emitVFX('burst', this.x, this.y + 0.9, 0x38bdf8, 22, 1.6);
+    emitVFX('speedlines', this.x, this.y, 0x38bdf8, 1, 1.0);
     gameState.shakeIntensity = 0.65;
     triggerHudShake(this.slotIndex);
   }
@@ -395,7 +417,13 @@ class Fighter {
     this.jumpsLeft = this.charSpec.maxJumps;
     this.fastFalling = false;
     this.isDashing = false;
-    this.invulnTimer = 1.25;
+    if (this.canGetLedgeInvuln && this.ledgeInvulnCooldown <= 0) {
+      this.invulnTimer = 1.25;
+      this.canGetLedgeInvuln = false;
+      this.ledgeInvulnCooldown = 2.0;
+    } else {
+      this.invulnTimer = 0;
+    }
     this.attackType = null;
     this.hitboxMesh.visible = false;
     this.shieldMesh.visible = false;
@@ -403,25 +431,28 @@ class Fighter {
     emitVFX('ring', ledge.x, ledge.y, 0xfacc15);
   }
 
-  receiveHit(dmg, baseKB, kbGrowth, angleDeg, dirX, hitX, hitY, isHeavy = false) {
+  receiveHit(dmg, baseKB, kbGrowth, angleDeg, dirX, hitX, hitY, isHeavy = false, attacker = null, isProjectile = false, isMeteor = false) {
     if (this.state === 'grabbing') {
       if (this.grabTarget) {
         this.grabTarget.grabbedBy = null;
         if (this.grabTarget.state === 'grabbed') this.grabTarget.state = 'normal';
         this.grabTarget = null;
       }
+      this.throwAnimTimer = 0;
+      this.pendingThrowDir = null;
       this.state = 'normal';
     }
     if (this.state === 'grabbed') {
       if (this.grabbedBy && this.grabbedBy.grabTarget === this) {
         this.grabbedBy.grabTarget = null;
+        this.grabbedBy.throwAnimTimer = 0;
+        this.grabbedBy.pendingThrowDir = null;
         if (this.grabbedBy.state === 'grabbing') this.grabbedBy.state = 'normal';
       }
       this.grabbedBy = null;
     }
 
     this.damage = Math.min(999, this.damage + dmg);
-    // Apply fighter weight factor (heavier fighters take less knockback)
     const weightFactor = 1 / this.charSpec.weight;
     const kbMagnitude = (baseKB + this.damage * kbGrowth) * weightFactor;
     const rad = (angleDeg * Math.PI) / 180;
@@ -438,20 +469,53 @@ class Fighter {
     this.state = 'hitstun';
     this.attackType = null;
     this.hitboxMesh.visible = false;
-    this.hitstunFrames = Math.min(48, Math.floor(10 + kbMagnitude * 0.95));
+    this.canGetLedgeInvuln = true;
+    this.ledgeInvulnCooldown = 0;
+    this.finishZoomUsed = false;
+    this.regrabInvulnTimer = Math.max(this.regrabInvulnTimer, 0.55);
+    this.hitstunFrames = Math.min(48, Math.floor((isProjectile ? 7 : 10) + kbMagnitude * 0.92));
 
     const isBigHit = isHeavy || this.damage >= 95;
-    gameState.hitstopFrames = isBigHit ? 7 : 4;
-    gameState.shakeIntensity = Math.max(gameState.shakeIntensity, isBigHit ? 0.55 : 0.24);
+    const stopFrames = isProjectile
+      ? 2
+      : Math.max(3, Math.min(14, Math.floor(3 + dmg * 0.45 + (isHeavy ? 3 : 0))));
+    this.hitstopFrames = stopFrames;
+    this.hitstopShake = isBigHit ? 0.16 : (isProjectile ? 0.05 : 0.10);
+
+    // Melee attacks freeze attacker & victim; projectiles only freeze victim
+    if (!isProjectile && attacker && !attacker.eliminated) {
+      attacker.hitstopFrames = Math.max(attacker.hitstopFrames, stopFrames);
+    }
+    gameState.shakeIntensity = Math.max(gameState.shakeIntensity, isBigHit ? 0.55 : (isProjectile ? 0.12 : 0.24));
 
     const midX = (hitX + this.x) * 0.5;
     const midY = (hitY + this.y + 0.8) * 0.5;
     emitVFX('burst', midX, midY, isBigHit ? 0xf97316 : 0xfef08a, isBigHit ? 18 : 11, isBigHit ? 1.45 : 1.0);
+
+    if (isHeavy || isMeteor) {
+      emitVFX('speedlines', midX, midY, isMeteor ? 0xf43f5e : 0xf97316, 1, 1.0);
+    }
+
     emitSound('hit', isHeavy, this.damage);
     triggerHudShake(this.slotIndex);
+
+    // Check Smash Ultimate-style Guaranteed KO Finish Zoom (1v1 Last Stock)
+    if (typeof checkAndTriggerFinishZoom === 'function') {
+      checkAndTriggerFinishZoom(this, attacker);
+    }
   }
 
-  performThrow(target, throwDir) {
+  beginThrow(throwDir) {
+    if (this.throwAnimTimer > 0) return;
+    this.pendingThrowDir = throwDir;
+    this.throwAnimTimer = 0.14; // ~8.5 frames windup so grabs cannot be zero-frame looped
+    if (throwDir === 'back') {
+      this.facing = -this.facing;
+    }
+    emitSound('swing', false);
+  }
+
+  executeThrowRelease(target, throwDir) {
     let angleDeg = 38;
     let dirX = this.facing;
     let dmg = 8 * this.charSpec.dmgMult;
@@ -459,8 +523,6 @@ class Fighter {
     let kbGrowth = 0.125;
 
     if (throwDir === 'back') {
-      dirX = -this.facing;
-      this.facing = dirX;
       angleDeg = 42;
       dmg = 10 * this.charSpec.dmgMult;
       baseKB = 9.4 * this.charSpec.kbMult;
@@ -478,8 +540,13 @@ class Fighter {
 
     this.state = 'normal';
     this.grabTarget = null;
+    this.throwAnimTimer = 0;
+    this.pendingThrowDir = null;
+    // Prevent immediate re-grab chain loops
+    this.grabCooldown = 0.78;
     target.grabbedBy = null;
-    target.receiveHit(dmg, baseKB, kbGrowth, angleDeg, dirX, target.x, target.y + 0.8, true);
+    target.receiveHit(dmg, baseKB, kbGrowth, angleDeg, dirX, target.x, target.y + 0.8, true, this, false, false);
+    target.regrabInvulnTimer = 0.85;
   }
 
   update(dt, allFighters, stage) {
@@ -488,10 +555,42 @@ class Fighter {
     const frameScale = dt * 60;
     this.animTime += dt;
 
-    if (this.invulnTimer > 0) this.invulnTimer = Math.max(0, this.invulnTimer - dt);
+    // -------------------------------------------------------------------------
+    // INDIVIDUAL HITSTOP (Only attacker & victim freeze; others keep moving)
+    // -------------------------------------------------------------------------
+    if (this.hitstopFrames > 0) {
+      this.hitstopFrames = Math.max(0, this.hitstopFrames - frameScale);
+      if (this.hitstopFrames === 0) {
+        this.hitstopShake = 0;
+      } else if (this.state === 'hitstun') {
+        // Subtle Smash Directional Influence (SDI / ずらし) during hitstop
+        const sdiX = (this.input.right ? 1 : 0) - (this.input.left ? 1 : 0);
+        const sdiY = (this.input.up ? 1 : 0) - (this.input.down ? 1 : 0);
+        if (sdiX !== 0 || sdiY !== 0) {
+          this.x += sdiX * 0.75 * dt;
+          const nextY = this.y + sdiY * 0.75 * dt;
+          if (!(this.y >= stage.main.top && nextY < stage.main.top &&
+                this.x + this.radius * 0.65 >= stage.main.left &&
+                this.x - this.radius * 0.65 <= stage.main.right)) {
+            this.y = nextY;
+          }
+        }
+      }
+      this.clearPressedInputs();
+      this.animate(dt);
+      this.syncTransform();
+      return;
+    }
+
+    if (this.invulnTimer > 0) {
+      this.invulnTimer = Math.max(0, this.invulnTimer - dt);
+    } else if (this.ledgeInvulnCooldown > 0) {
+      this.ledgeInvulnCooldown = Math.max(0, this.ledgeInvulnCooldown - dt);
+    }
     if (this.ledgeCooldown > 0) this.ledgeCooldown = Math.max(0, this.ledgeCooldown - dt);
     if (this.dropThroughTimer > 0) this.dropThroughTimer = Math.max(0, this.dropThroughTimer - dt);
     if (this.grabCooldown > 0) this.grabCooldown = Math.max(0, this.grabCooldown - dt);
+    if (this.regrabInvulnTimer > 0) this.regrabInvulnTimer = Math.max(0, this.regrabInvulnTimer - dt);
 
     if (this.state !== 'shield' && this.state !== 'dizzy') {
       this.shieldHP = Math.min(this.shieldMax, this.shieldHP + 11.5 * dt);
@@ -545,36 +644,46 @@ class Fighter {
     if (this.state === 'grabbing') {
       this.vx = 0;
       this.vy = 0;
-      this.grabTimer -= dt;
       const target = this.grabTarget;
 
       if (!target || target.eliminated || target.state !== 'grabbed' || target.grabbedBy !== this) {
         this.state = 'normal';
         this.grabTarget = null;
-      } else if (this.grabTimer <= 0) {
-        this.state = 'normal';
-        this.grabCooldown = 0.45;
-        this.grabTarget = null;
-        target.state = 'normal';
-        target.grabbedBy = null;
-        target.vx = -this.facing * 4.5;
-        target.vy = 4.0;
+        this.throwAnimTimer = 0;
+        this.pendingThrowDir = null;
+      } else if (this.throwAnimTimer > 0) {
+        this.throwAnimTimer -= dt;
+        if (this.throwAnimTimer <= 0) {
+          this.executeThrowRelease(target, this.pendingThrowDir || 'forward');
+        }
       } else {
-        const forwardPressed =
-          (this.facing === 1 && this.input.right) ||
-          (this.facing === -1 && this.input.left);
-        const backPressed =
-          (this.facing === 1 && this.input.left) ||
-          (this.facing === -1 && this.input.right);
+        this.grabTimer -= dt;
+        if (this.grabTimer <= 0) {
+          this.state = 'normal';
+          this.grabCooldown = 0.55;
+          this.grabTarget = null;
+          target.state = 'normal';
+          target.grabbedBy = null;
+          target.regrabInvulnTimer = 0.65;
+          target.vx = -this.facing * 4.5;
+          target.vy = 4.0;
+        } else {
+          const forwardPressed =
+            (this.facing === 1 && this.input.right) ||
+            (this.facing === -1 && this.input.left);
+          const backPressed =
+            (this.facing === 1 && this.input.left) ||
+            (this.facing === -1 && this.input.right);
 
-        if (this.input.up) {
-          this.performThrow(target, 'up');
-        } else if (this.input.down) {
-          this.performThrow(target, 'down');
-        } else if (backPressed) {
-          this.performThrow(target, 'back');
-        } else if (forwardPressed || this.input.attackPressed || this.input.specialPressed) {
-          this.performThrow(target, 'forward');
+          if (this.input.up) {
+            this.beginThrow('up');
+          } else if (this.input.down) {
+            this.beginThrow('down');
+          } else if (backPressed) {
+            this.beginThrow('back');
+          } else if (forwardPressed || this.input.attackPressed || this.input.specialPressed) {
+            this.beginThrow('forward');
+          }
         }
       }
 
@@ -721,8 +830,11 @@ class Fighter {
       if (speed > 8.5) {
         this.smokeTimer -= dt;
         if (this.smokeTimer <= 0) {
-          this.smokeTimer = 0.035;
+          this.smokeTimer = 0.032;
           spawnSmokeTrail(this.x, this.y + 0.8, this.damage >= 90);
+          if (this.damage >= 100 && typeof spawnNeonTrail === 'function') {
+            spawnNeonTrail(this.x, this.y + 0.8, this.accentColor);
+          }
         }
       }
       const moveDir = (this.input.right ? 1 : 0) - (this.input.left ? 1 : 0);
@@ -923,6 +1035,9 @@ class Fighter {
       this.y = stage.main.top;
       this.vy = 0;
       this.grounded = true;
+      if (this.x >= stage.main.left + 0.6 && this.x <= stage.main.right - 0.6) {
+        this.canGetLedgeInvuln = true;
+      }
       this.jumpsLeft = this.charSpec.maxJumps;
       this.fastFalling = false;
       if (this.state === 'helpless') this.state = 'normal';
@@ -968,6 +1083,7 @@ class Fighter {
           this.y = plat.y;
           this.vy = 0;
           this.grounded = true;
+          this.canGetLedgeInvuln = true;
           this.jumpsLeft = this.charSpec.maxJumps;
           this.fastFalling = false;
           if (this.state === 'helpless') this.state = 'normal';
@@ -1008,8 +1124,15 @@ class Fighter {
 
       if (this.attackType === 'neutralB' && this.attackFrame >= atk.startup && !this.projectileSpawned) {
         this.projectileSpawned = true;
-        emitSound('specialShot');
-        spawnProjectile(this);
+        const ownActiveShots = projectiles.filter((p) => p.owner === this).length;
+        if (ownActiveShots < (this.charSpec.maxProjectiles || 1)) {
+          emitSound('specialShot');
+          spawnProjectile(this);
+        } else {
+          // Misfire puff if max simultaneous projectiles already in flight
+          emitSound('swing', false);
+          emitVFX('ring', this.x + this.facing * 0.6, this.y + 0.85, 0x94a3b8);
+        }
       }
 
       if (atk.radius > 0 && this.attackFrame >= atk.startup && this.attackFrame < atk.startup + atk.active) {
@@ -1029,6 +1152,7 @@ class Fighter {
           if (opponent.invulnTimer > 0 || opponent.state === 'respawn' || opponent.state === 'grabbed') continue;
 
           if (this.attackType === 'grab') {
+            if (opponent.regrabInvulnTimer > 0 || opponent.state === 'hitstun') continue;
             const oppCenterX = opponent.x;
             const oppCenterY = opponent.y + opponent.height * 0.5;
             const dist = Math.hypot(hx - oppCenterX, hy - oppCenterY);
@@ -1037,6 +1161,8 @@ class Fighter {
               this.hitboxMesh.visible = false;
               this.state = 'grabbing';
               this.grabTarget = opponent;
+              this.throwAnimTimer = 0;
+              this.pendingThrowDir = null;
               this.attackType = null;
               this.grabTimer = Math.max(0.75, 1.35 - opponent.damage * 0.004);
               opponent.state = 'grabbed';
@@ -1058,7 +1184,7 @@ class Fighter {
               const dirX = this.attackType === 'dsmash'
                 ? (opponent.x >= this.x ? 1 : -1)
                 : this.facing;
-              opponent.onShieldHit(atk.damage * this.charSpec.dmgMult, dirX);
+              opponent.onShieldHit(atk.damage * this.charSpec.dmgMult, dirX, this);
               this.vx = -dirX * 2.8;
               emitVFX('burst', (hx + opponent.x) * 0.5, (hy + shieldCenterY) * 0.5, 0x38bdf8, 10, 0.95);
             }
@@ -1079,7 +1205,10 @@ class Fighter {
                 dirX,
                 hx,
                 hy,
-                atk.heavy
+                atk.heavy,
+                this,
+                false,
+                this.attackType === 'dair'
               );
             }
           }
@@ -1146,8 +1275,14 @@ class Fighter {
       rHand = { x: 0.35, y: 0.55, z: 0.42 };
       lHand = { x: -0.35, y: 0.55, z: -0.42 };
     } else if (this.state === 'grabbing') {
-      rHand = { x: 0.65, y: 0.85, z: 0.26 };
-      lHand = { x: 0.65, y: 0.85, z: -0.26 };
+      if (this.throwAnimTimer > 0) {
+        targetTiltZ = 0.28;
+        rHand = { x: -0.2, y: 1.35, z: 0.26 };
+        lHand = { x: -0.2, y: 1.35, z: -0.26 };
+      } else {
+        rHand = { x: 0.65, y: 0.85, z: 0.26 };
+        lHand = { x: 0.65, y: 0.85, z: -0.26 };
+      }
     } else if (this.state === 'grabbed') {
       targetTiltZ = Math.sin(this.animTime * 24) * 0.14;
       rHand = { x: 0.3, y: 1.15, z: 0.3 };
@@ -1234,7 +1369,13 @@ class Fighter {
   }
 
   syncTransform() {
-    this.root.position.set(this.x, this.y, this.zOffset);
+    let shakeX = 0;
+    let shakeY = 0;
+    if (this.hitstopFrames > 0 && this.hitstopShake > 0) {
+      shakeX = Math.sin(this.animTime * 95) * this.hitstopShake;
+      shakeY = Math.cos(this.animTime * 115) * this.hitstopShake * 0.55;
+    }
+    this.root.position.set(this.x + shakeX, this.y + shakeY, this.zOffset);
   }
 
   serializeState() {
@@ -1255,6 +1396,7 @@ class Fighter {
       af: Math.round(this.attackFrame * 10) / 10,
       sh: Math.round(this.shieldHP * 10) / 10,
       iv: Math.round(this.invulnTimer * 100) / 100,
+      hs: this.hitstopFrames > 0 ? Math.round(this.hitstopShake * 100) / 100 : 0,
       rv: this.respawnPlatMesh.visible ? 1 : 0,
       rx: Math.round(this.respawnPlatMesh.position.x * 100) / 100,
       ry: Math.round(this.respawnPlatMesh.position.y * 100) / 100
@@ -1286,6 +1428,8 @@ class Fighter {
     this.attackFrame = s.af;
     this.shieldHP = s.sh;
     this.invulnTimer = s.iv;
+    this.hitstopFrames = s.hs > 0 ? 1 : 0;
+    this.hitstopShake = s.hs || 0;
 
     if (this.damage > prevDamage) {
       triggerHudShake(this.slotIndex);
@@ -1331,11 +1475,11 @@ function resolveAllCharacterCollisions(fighters, stage, dt) {
 
   for (let i = 0; i < fighters.length; i++) {
     const f1 = fighters[i];
-    if (!f1 || f1.eliminated || ignoreStates.includes(f1.state)) continue;
+    if (!f1 || f1.eliminated || f1.hitstopFrames > 0 || ignoreStates.includes(f1.state)) continue;
 
     for (let j = i + 1; j < fighters.length; j++) {
       const f2 = fighters[j];
-      if (!f2 || f2.eliminated || ignoreStates.includes(f2.state)) continue;
+      if (!f2 || f2.eliminated || f2.hitstopFrames > 0 || ignoreStates.includes(f2.state)) continue;
 
       const dy = Math.abs(f1.y - f2.y);
       if (dy > 1.15) continue;

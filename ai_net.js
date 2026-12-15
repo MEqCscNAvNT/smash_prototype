@@ -9,7 +9,8 @@ class CPUController {
     this.decisionTimer = 0;
     this.desiredDir = 0;
     this.wantJump = false;
-    this.wantDown = false;
+    this.downHoldTimer = 0;
+    this.airJumpCooldown = 0;
     this.shieldHoldTimer = 0;
     this.attackCooldown = 0;
     this.throwTimer = 0;
@@ -67,12 +68,19 @@ class CPUController {
     c.input.shield = false;
 
     if (this.attackCooldown > 0) this.attackCooldown -= dt;
+    if (this.airJumpCooldown > 0) this.airJumpCooldown -= dt;
+
+    // Maintain continuous Down input during platform drop-through (clears 4-frame buffer)
+    if (this.downHoldTimer > 0) {
+      this.downHoldTimer -= dt;
+      c.input.down = true;
+    }
 
     // 1. Execute Throw if currently grabbing someone
     if (c.state === 'grabbing' && c.grabTarget) {
       const victim = c.grabTarget;
       this.throwTimer -= dt;
-      if (this.throwTimer <= 0) {
+      if (this.throwTimer <= 0 && c.throwAnimTimer <= 0) {
         if (victim.damage >= 95) {
           c.input.up = true;
         } else if (c.x < stage.main.left + 3.5 && c.facing === 1) {
@@ -152,7 +160,6 @@ class CPUController {
       this.decisionTimer = p.thinkInterval;
       this.desiredDir = 0;
       this.wantJump = false;
-      this.wantDown = false;
 
       if (
         c.grounded && c.state === 'normal' && t.state === 'attack' &&
@@ -169,16 +176,34 @@ class CPUController {
         c.isDashing = !!(c.grounded && absDx > 3.6 && Math.random() < p.dashChance);
       } else {
         c.isDashing = false;
-        c.facing = dx >= 0 ? 1 : -1;
+        // Deadzone (0.42) prevents rapid left/right jitter when directly above/below target
+        if (absDx > 0.42) {
+          c.facing = dx >= 0 ? 1 : -1;
+        }
       }
 
-      if (dy > 1.65 && c.grounded) this.wantJump = true;
-      if (dy < -1.7 && c.grounded && c.y > stage.main.top + 0.2) this.wantDown = true;
+      // Climb to higher platforms (both ground jump and mid-air jump if still below target)
+      if (dy > 1.55) {
+        if (c.grounded) {
+          this.wantJump = true;
+          this.airJumpCooldown = 0.26;
+        } else if (c.jumpsLeft > 0 && c.vy < 2.4 && this.airJumpCooldown <= 0) {
+          this.wantJump = true;
+          this.airJumpCooldown = 0.28;
+        }
+      }
+
+      // Drop through pass-through platform reliably by holding Down for 0.16s
+      if (dy < -1.35 && c.grounded && c.y > stage.main.top + 0.2 && this.downHoldTimer <= 0) {
+        c.input.down = true;
+        c.input.downPressed = true;
+        this.downHoldTimer = 0.16;
+      }
 
       if (this.attackCooldown <= 0 && c.state === 'normal') {
         if (absDx < 1.45 && Math.abs(dy) < 1.15) {
-          c.facing = dx >= 0 ? 1 : -1;
-          if (t.state === 'shield' && c.grounded && c.grabCooldown <= 0 && Math.random() < p.grabChance) {
+          if (absDx > 0.3) c.facing = dx >= 0 ? 1 : -1;
+          if (t.state === 'shield' && c.grounded && c.grabCooldown <= 0 && t.regrabInvulnTimer <= 0 && Math.random() < p.grabChance) {
             c.input.grabPressed = true;
             this.throwTimer = 0.22;
             this.attackCooldown = p.attackCd;
@@ -202,10 +227,13 @@ class CPUController {
           c.input.down = true;
           c.input.attackPressed = true;
           this.attackCooldown = p.attackCd;
-        } else if (absDx > 4.5 && absDx < 10.5 && Math.abs(dy) < 1.2 && Math.random() < p.projectileChance) {
-          c.facing = dx >= 0 ? 1 : -1;
-          c.input.specialPressed = true;
-          this.attackCooldown = p.attackCd * 1.4;
+        } else if (absDx > 4.5 && absDx < 9.5 && Math.abs(dy) < 1.2 && Math.random() < p.projectileChance) {
+          const ownShots = projectiles.filter((pr) => pr.owner === c).length;
+          if (ownShots < (c.charSpec.maxProjectiles || 1)) {
+            c.facing = dx >= 0 ? 1 : -1;
+            c.input.specialPressed = true;
+            this.attackCooldown = p.attackCd * 1.5;
+          }
         }
       }
     }
@@ -215,11 +243,6 @@ class CPUController {
     if (this.wantJump) {
       c.input.jumpPressed = true;
       this.wantJump = false;
-    }
-    if (this.wantDown) {
-      c.input.down = true;
-      c.input.downPressed = true;
-      this.wantDown = false;
     }
   }
 }
@@ -685,9 +708,7 @@ class StarWebRTCManager {
       for (const ev of msg.ev) {
         if (ev.kind === 'sfx') sfx.playByName(ev.name, ev.arg1, ev.arg2);
         else if (ev.kind === 'vfx') {
-          if (ev.type === 'ring') spawnJumpRing(ev.x, ev.y, ev.color);
-          else if (ev.type === 'burst') spawnHitBurst(ev.x, ev.y, ev.color, ev.count, ev.scale);
-          else if (ev.type === 'kobeam') spawnKOBeam(ev.x, ev.y, ev.color);
+          dispatchVFXLocal(ev.type, ev.x, ev.y, ev.color, ev.count, ev.scale);
         }
       }
     }
