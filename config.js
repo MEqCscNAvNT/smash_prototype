@@ -1,30 +1,32 @@
 // =============================================================================
-// config.js : ステージ定義・キャラクター定義・技データ・スロット色・効果音・シンセBGM
+// config.js : ステージ定義・キャラ定義・技データ・スロット色・効果音・シンセBGM
 // =============================================================================
 
 const SLOT_THEMES = [
   {
     index: 0,
     tag: '1P',
-    primary: 0x2563eb,
-    accent: 0x60a5fa,
-    cssColor: '#60a5fa',
+    primary: 0x1d4ed8,
+    accent: 0x38bdf8,
+    darkArmor: 0x0f172a,
+    cssColor: '#38bdf8',
     badgeBg: 'bg-blue-600',
-    border: 'border-blue-500/75',
-    cardGrad: 'from-blue-950/90 via-slate-900/90 to-slate-950/95',
-    stockDot: 'bg-blue-400 shadow-[0_0_8px_#60a5fa]',
+    border: 'border-sky-400/75',
+    cardGrad: 'from-blue-950/85 via-slate-900/85 to-slate-950/90',
+    stockDot: 'bg-sky-400 shadow-[0_0_8px_#38bdf8]',
     shieldBar: 'bg-sky-400',
-    text: 'text-blue-300'
+    text: 'text-sky-300'
   },
   {
     index: 1,
     tag: '2P',
-    primary: 0xe11d48,
+    primary: 0xbe123c,
     accent: 0xfb7185,
+    darkArmor: 0x1c1017,
     cssColor: '#fb7185',
     badgeBg: 'bg-rose-600',
-    border: 'border-rose-500/75',
-    cardGrad: 'from-rose-950/90 via-slate-900/90 to-slate-950/95',
+    border: 'border-rose-400/75',
+    cardGrad: 'from-rose-950/85 via-slate-900/85 to-slate-950/90',
     stockDot: 'bg-rose-400 shadow-[0_0_8px_#fb7185]',
     shieldBar: 'bg-rose-400',
     text: 'text-rose-300'
@@ -32,12 +34,13 @@ const SLOT_THEMES = [
   {
     index: 2,
     tag: '3P',
-    primary: 0xd97706,
+    primary: 0xb45309,
     accent: 0xfbbf24,
+    darkArmor: 0x1c160d,
     cssColor: '#fbbf24',
     badgeBg: 'bg-amber-600',
-    border: 'border-amber-500/75',
-    cardGrad: 'from-amber-950/90 via-slate-900/90 to-slate-950/95',
+    border: 'border-amber-400/75',
+    cardGrad: 'from-amber-950/85 via-slate-900/85 to-slate-950/90',
     stockDot: 'bg-amber-400 shadow-[0_0_8px_#fbbf24]',
     shieldBar: 'bg-amber-400',
     text: 'text-amber-300'
@@ -45,12 +48,13 @@ const SLOT_THEMES = [
   {
     index: 3,
     tag: '4P',
-    primary: 0x059669,
+    primary: 0x047857,
     accent: 0x34d399,
+    darkArmor: 0x0b1c17,
     cssColor: '#34d399',
     badgeBg: 'bg-emerald-600',
-    border: 'border-emerald-500/75',
-    cardGrad: 'from-emerald-950/90 via-slate-900/90 to-slate-950/95',
+    border: 'border-emerald-400/75',
+    cardGrad: 'from-emerald-950/85 via-slate-900/85 to-slate-950/90',
     stockDot: 'bg-emerald-400 shadow-[0_0_8px_#34d399]',
     shieldBar: 'bg-emerald-400',
     text: 'text-emerald-300'
@@ -61,9 +65,9 @@ const CHARACTER_LIST = [
   {
     id: 'balanced',
     name: 'バランサー',
-    enName: 'BALANCER',
+    enName: 'VALKYRIE-01',
     role: 'バランス型',
-    desc: '癖がなく扱いやすい標準タイプ。攻守と復帰が高水準。',
+    desc: '癖がなく扱いやすい汎用サイバー機。攻守と復帰が高水準。',
     stats: { speed: 3, power: 3, weight: 3, air: 3 },
     shape: 'standard',
     walkSpeed: 6.4,
@@ -86,9 +90,9 @@ const CHARACTER_LIST = [
   {
     id: 'speed',
     name: 'ストライカー',
-    enName: 'STRIKER',
+    enName: 'PHANTOM-X',
     role: 'スピード型',
-    desc: '超高速ダッシュと連射できる速い弾で翻弄。軽量ゆえ吹っ飛びやすい。',
+    desc: '超高速ダッシュと2連射プラズマで翻弄するステルス機。',
     stats: { speed: 5, power: 2, weight: 2, air: 4 },
     shape: 'slim',
     walkSpeed: 8.0,
@@ -111,9 +115,9 @@ const CHARACTER_LIST = [
   {
     id: 'power',
     name: 'タイタン',
-    enName: 'TITAN',
+    enName: 'AEGIS-HVY',
     role: 'パワー重量型',
-    desc: '重装甲で吹っ飛びにくく一撃が強烈。大型プラズマ弾を放つ。',
+    desc: '重装甲フレームで吹っ飛びにくく一撃が強烈。大型弾を搭載。',
     stats: { speed: 2, power: 5, weight: 5, air: 2 },
     shape: 'heavy',
     walkSpeed: 5.2,
@@ -136,9 +140,9 @@ const CHARACTER_LIST = [
   {
     id: 'floaty',
     name: 'エアロ',
-    enName: 'AERO',
-    role: '空中戦・多段ジャンプ',
-    desc: '空中ジャンプ3回(計4段)と低重力で驚異の復帰力＆追撃性能。',
+    enName: 'SERAPH-04',
+    role: '空中戦・多段',
+    desc: '4段ジャンプとジャイロ浮遊で驚異の復帰力＆空中追撃性能。',
     stats: { speed: 3, power: 3, weight: 1, air: 5 },
     shape: 'round',
     walkSpeed: 6.2,
@@ -166,15 +170,24 @@ CHARACTER_LIST.forEach((c) => { CHARACTERS[c.id] = c; });
 const STAGE_LIST = [
   {
     id: 'battlefield',
-    name: '戦場 (BATTLEFIELD)',
-    desc: 'すり抜け床3枚の王道ステージ。立体的な攻防に最適。',
-    bgHex: 0x090e1a,
-    fogDensity: 0.014,
+    name: '戦場',
+    subName: 'AETHER CITADEL',
+    desc: '浮遊要塞・すり抜け床3枚の王道ステージ。',
+    badgeColor: 'text-cyan-300 border-cyan-400/60',
+    skyTop: '#030a1c',
+    skyMid: '#0c2344',
+    skyHorizon: '#1d4f78',
+    skyBottom: '#060c18',
+    sunColor: '#7dd3fc',
+    fogHex: 0x081529,
+    fogDensity: 0.009,
+    deckColor: 0x263248,
     trimColor: 0x38bdf8,
-    trimEmissive: 0x0284c7,
+    trimEmissive: 0x0ea5e9,
     platColor: 0x22d3ee,
     platEmissive: 0x06b6d4,
-    ringColor: 0x1d4ed8,
+    ringColor: 0x38bdf8,
+    ambientBounce: 0x0ea5e9,
     main: { left: -7.5, right: 7.5, top: 0.0, bottom: -3.2 },
     passThrough: [
       { id: 'left',  x: -4.4, y: 2.6, width: 3.4, left: -6.1, right: -2.7 },
@@ -186,15 +199,24 @@ const STAGE_LIST = [
   },
   {
     id: 'final',
-    name: '終点 (FINAL)',
-    desc: 'すり抜け床なしの広めフラット1枚足場。純粋な差し合い向け。',
-    bgHex: 0x10081f,
-    fogDensity: 0.012,
-    trimColor: 0xc084fc,
-    trimEmissive: 0x7e22ce,
+    name: '終点',
+    subName: 'ORBITAL SINGULARITY',
+    desc: '宇宙軌道・フラット1枚足場の真剣勝負。',
+    badgeColor: 'text-fuchsia-300 border-fuchsia-400/60',
+    skyTop: '#04010c',
+    skyMid: '#180833',
+    skyHorizon: '#3b0c5c',
+    skyBottom: '#060212',
+    sunColor: '#e879f9',
+    fogHex: 0x0c051c,
+    fogDensity: 0.008,
+    deckColor: 0x1c172b,
+    trimColor: 0xd946ef,
+    trimEmissive: 0xa21caf,
     platColor: 0xe879f9,
-    platEmissive: 0xa21caf,
-    ringColor: 0x9333ea,
+    platEmissive: 0xc026d3,
+    ringColor: 0xc084fc,
+    ambientBounce: 0xa855f7,
     main: { left: -8.8, right: 8.8, top: 0.0, bottom: -2.8 },
     passThrough: [],
     blastZones: { left: -23.5, right: 23.5, top: 18.0, bottom: -13.5 },
@@ -202,15 +224,24 @@ const STAGE_LIST = [
   },
   {
     id: 'twin_peaks',
-    name: 'ツインピーク (TWIN PEAKS)',
-    desc: '左右に2段の高台を備えた乱闘向け大型ステージ。',
-    bgHex: 0x1a0b0e,
-    fogDensity: 0.013,
+    name: 'ツインピーク',
+    subName: 'SOLAR FORGE',
+    desc: '溶岩炉上空・2段高台の大型乱闘ステージ。',
+    badgeColor: 'text-amber-300 border-amber-400/60',
+    skyTop: '#120509',
+    skyMid: '#3a1110',
+    skyHorizon: '#8c2d13',
+    skyBottom: '#1a0605',
+    sunColor: '#fb923c',
+    fogHex: 0x1c0a0a,
+    fogDensity: 0.0095,
+    deckColor: 0x2c2220,
     trimColor: 0xfb923c,
-    trimEmissive: 0xc2410c,
+    trimEmissive: 0xea580c,
     platColor: 0xfbbf24,
     platEmissive: 0xd97706,
-    ringColor: 0xea580c,
+    ringColor: 0xf97316,
+    ambientBounce: 0xf97316,
     main: { left: -8.4, right: 8.4, top: 0.0, bottom: -3.2 },
     passThrough: [
       { id: 'l1', x: -5.2, y: 2.3, width: 3.6, left: -7.0, right: -3.4 },
@@ -308,6 +339,16 @@ const ATTACK_DATA = {
 };
 
 // =============================================================================
+// HEX -> BABYLON COLOR3 HELPER
+// =============================================================================
+function hexToColor3(hex) {
+  const r = ((hex >> 16) & 255) / 255;
+  const g = ((hex >> 8) & 255) / 255;
+  const b = (hex & 255) / 255;
+  return new BABYLON.Color3(r, g, b);
+}
+
+// =============================================================================
 // PROCEDURAL WEB AUDIO SYNTHESIZER + ELECTRO STEP SEQUENCER BGM
 // =============================================================================
 class SoundFX {
@@ -378,6 +419,15 @@ class SoundFX {
     noise.start();
   }
 
+  uiClick() {
+    this.playTone(620, 960, 0.06, 'triangle', 0.11);
+  }
+
+  uiConfirm() {
+    this.playTone(523.25, 783.99, 0.1, 'triangle', 0.15, 0);
+    this.playTone(783.99, 1046.5, 0.14, 'sine', 0.14, 0.05);
+  }
+
   jump(isDouble = false) {
     if (isDouble) this.playTone(300, 620, 0.16, 'triangle', 0.18);
     else this.playTone(190, 420, 0.14, 'sine', 0.16);
@@ -405,7 +455,6 @@ class SoundFX {
   }
 
   finishZoom() {
-    // Deep Smash-style sub-bass earthquake + lightning crackle
     this.playTone(62, 24, 0.55, 'sine', 0.45);
     this.playTone(110, 32, 0.48, 'sawtooth', 0.34);
     this.playNoise(0.45, 0.38, 420, 'lowpass');
@@ -447,9 +496,6 @@ class SoundFX {
     this.playTone(1046.5, 1046.5, 0.45, 'square', 0.25, 0.36);
   }
 
-  // ---------------------------------------------------------------------------
-  // PROCEDURAL SYNTH ELECTRO BEAT (132 BPM -> 165 BPM IN PINCH LAST STOCK)
-  // ---------------------------------------------------------------------------
   startBGM() {
     if (this.bgmRunning) return;
     this.bgmRunning = true;
@@ -481,31 +527,21 @@ class SoundFX {
   scheduleNextBGMStep() {
     if (!this.bgmRunning) return;
     const bpm = this.bgmPinch ? 165 : 132;
-    const stepMs = (60 / bpm / 4) * 1000; // 16th note interval
+    const stepMs = (60 / bpm / 4) * 1000;
 
     if (!this.muted && this.ctx && this.ctx.state === 'running') {
       const s = this.bgmStep % 16;
       const keyShift = this.bgmPinch ? Math.pow(2, 1 / 12) : 1.0;
 
-      // Four-on-the-floor kick on steps 0, 4, 8, 12
-      if (s % 4 === 0) {
-        this.playTone(125, 38, 0.11, 'sine', 0.14);
-      }
-      // Snare / Clap on 4, 12
-      if (s === 4 || s === 12) {
-        this.playNoise(0.08, 0.085, 2400, 'highpass');
-      }
-      // Off-beat hi-hat on 2, 6, 10, 14
-      if (s % 4 === 2) {
-        this.playNoise(0.035, 0.04, 6500, 'highpass');
-      }
-      // Driving electro bassline (E minor pentatonic groove)
+      if (s % 4 === 0) this.playTone(125, 38, 0.11, 'sine', 0.14);
+      if (s === 4 || s === 12) this.playNoise(0.08, 0.085, 2400, 'highpass');
+      if (s % 4 === 2) this.playNoise(0.035, 0.04, 6500, 'highpass');
+
       const bassNotes = [82.41, 82.41, 164.81, 82.41, 98.0, 98.0, 110.0, 98.0,
                          82.41, 82.41, 146.83, 123.47, 110.0, 98.0, 123.47, 146.83];
       const bf = bassNotes[s] * keyShift;
       this.playTone(bf, bf * 0.98, 0.11, 'sawtooth', 0.048);
 
-      // Lead arpeggio accents
       const leadNotes = [329.63, 0, 392.0, 493.88, 0, 392.0, 587.33, 493.88,
                          329.63, 0, 440.0, 493.88, 659.25, 0, 587.33, 493.88];
       if (leadNotes[s] > 0) {

@@ -1,0 +1,11 @@
+{
+  "glowIntensity": 0,
+  "bloomWeight": 0.16,
+  "bloomThreshold": 0.4,
+  "exposure": 1.36,
+  "contrast": 0.9,
+  "envIntensity": 1.05,
+  "hemiIntensity": 1.8,
+  "keyIntensity": 3,
+  "rimIntensity": 0.9
+}

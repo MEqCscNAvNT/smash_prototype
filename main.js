@@ -1,5 +1,6 @@
 // =============================================================================
-// main.js : Three.js描画・動的ステージ構築・VFX・ロビー画面遷移・メインループ
+// main.js : Babylon.js PBR描画・プロシージャル3Dステージ・ライブ3Dタイトル/ロビー
+//           光学ポストプロセス・graphics.json読み込み・画質調整ツール(F8)・メインループ
 // =============================================================================
 
 // -----------------------------------------------------------------------------
@@ -11,6 +12,7 @@ const gameState = {
   gameOver: false,
   winnerText: '',
   shakeIntensity: 0,
+  chromaticPulse: 0,
   finishZoomTimer: 0,
   finishZoomTargetSlot: -1
 };
@@ -25,14 +27,28 @@ const lobbyState = {
   ]
 };
 
+// Default Graphics Config (overridden by ./graphics.json when available)
+let currentGraphicsConfig = {
+  glowIntensity: 0.28,
+  bloomWeight: 0.2,
+  bloomThreshold: 0.9,
+  exposure: 1.08,
+  contrast: 0.98,
+  envIntensity: 1.15,
+  hemiIntensity: 0.7,
+  keyIntensity: 1.4,
+  rimIntensity: 0.95
+};
+
 let currentStage = STAGES['battlefield'];
 let activeFighters = [];
+let showcaseFighters = [];
 let cpuControllers = [];
 let hudElements = {};
 let lastStocksCache = {};
 
 // -----------------------------------------------------------------------------
-// 2. THREE.JS SCENE, LIGHTING & DYNAMIC STAGE BUILDER
+// 2. DEVICE DETECTION & BABYLON.JS ENGINE / SCENE SETUP
 // -----------------------------------------------------------------------------
 const isTouchDevice =
   !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches && window.matchMedia('(hover: none)').matches) ||
@@ -43,158 +59,783 @@ function isCompactHUD() {
 }
 
 const canvas = document.getElementById('game-canvas');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, isTouchDevice ? 1.5 : 2));
-renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+const engine = new BABYLON.Engine(canvas, true, {
+  preserveDrawingBuffer: false,
+  stencil: true,
+  antialias: true,
+  powerPreference: 'high-performance'
+}, true);
 
-const scene = new THREE.Scene();
-scene.background = new THREE.Color(currentStage.bgHex);
-scene.fog = new THREE.FogExp2(currentStage.bgHex, currentStage.fogDensity);
+const maxDpr = isTouchDevice ? 1.5 : 2.0;
+engine.setHardwareScalingLevel(1 / Math.min(window.devicePixelRatio || 1, maxDpr));
 
-const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 160);
-camera.position.set(0, 4.5, 22);
+const scene = new BABYLON.Scene(engine);
+scene.useRightHandedSystem = true;
+scene.clearColor = new BABYLON.Color4(0.02, 0.04, 0.09, 1.0);
+scene.fogMode = BABYLON.Scene.FOGMODE_EXP2;
+scene.fogColor = hexToColor3(currentStage.fogHex);
+scene.fogDensity = currentStage.fogDensity;
 
-const hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x1e293b, 0.85);
-scene.add(hemiLight);
+const camera = new BABYLON.FreeCamera('mainCamera', new BABYLON.Vector3(0, 4.2, 20), scene);
+camera.fov = (42 * Math.PI) / 180;
+camera.minZ = 0.1;
+camera.maxZ = 240;
+camera.setTarget(new BABYLON.Vector3(0, 2.0, 0));
 
-const dirLight = new THREE.DirectionalLight(0xffffff, 1.15);
-dirLight.position.set(8, 18, 14);
-dirLight.castShadow = true;
-const shadowRes = isTouchDevice ? 1024 : 2048;
-dirLight.shadow.mapSize.width = shadowRes;
-dirLight.shadow.mapSize.height = shadowRes;
-dirLight.shadow.camera.near = 2;
-dirLight.shadow.camera.far = 48;
-const shadowD = 16;
-dirLight.shadow.camera.left = -shadowD;
-dirLight.shadow.camera.right = shadowD;
-dirLight.shadow.camera.top = shadowD;
-dirLight.shadow.camera.bottom = -shadowD;
-scene.add(dirLight);
+// Lighting Rig (Key + Sky/Ground Hemi + Metallic Rim + Core Under-glow)
+const hemiLight = new BABYLON.HemisphericLight('hemiLight', new BABYLON.Vector3(0, 1, 0.25), scene);
+hemiLight.intensity = currentGraphicsConfig.hemiIntensity;
+hemiLight.diffuse = new BABYLON.Color3(0.78, 0.86, 0.98);
+hemiLight.groundColor = new BABYLON.Color3(0.12, 0.16, 0.24);
 
-const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.55);
-rimLight.position.set(-10, 6, -10);
-scene.add(rimLight);
+const dirLight = new BABYLON.DirectionalLight('keyLight', new BABYLON.Vector3(-0.36, -0.84, -0.40).normalize(), scene);
+dirLight.position = new BABYLON.Vector3(9, 20, 10);
+dirLight.intensity = currentGraphicsConfig.keyIntensity;
+dirLight.diffuse = new BABYLON.Color3(1.0, 0.98, 0.95);
+dirLight.shadowMinZ = 2;
+dirLight.shadowMaxZ = 52;
 
-// Background pillars & rotating ring
-const bgGroup = new THREE.Group();
-const pillarMat = new THREE.MeshStandardMaterial({ color: 0x131c31, roughness: 0.8, metalness: 0.2 });
-for (let i = -5; i <= 5; i++) {
-  const h = 18 + Math.abs(i % 3) * 8;
-  const pillar = new THREE.Mesh(new THREE.BoxGeometry(2.2, h, 2.2), pillarMat);
-  pillar.position.set(i * 6.8, -2 + (i % 2) * 3, -17 - Math.abs(i) * 1.8);
-  pillar.rotation.y = i * 0.15;
-  bgGroup.add(pillar);
+const rimLight = new BABYLON.DirectionalLight('rimLight', new BABYLON.Vector3(0.45, -0.35, 0.82).normalize(), scene);
+rimLight.intensity = currentGraphicsConfig.rimIntensity;
+rimLight.diffuse = hexToColor3(currentStage.trimColor);
+
+const corePointLight = new BABYLON.PointLight('coreLight', new BABYLON.Vector3(0, -3.4, 2.5), scene);
+corePointLight.intensity = 6;
+corePointLight.range = 20;
+corePointLight.diffuse = hexToColor3(currentStage.ambientBounce);
+
+// Soft Shadow Generator
+let shadowGenerator = null;
+try {
+  shadowGenerator = new BABYLON.ShadowGenerator(isTouchDevice ? 1024 : 2048, dirLight);
+  shadowGenerator.usePercentageCloserFiltering = true;
+  shadowGenerator.filteringQuality = isTouchDevice
+    ? BABYLON.ShadowGenerator.QUALITY_LOW
+    : BABYLON.ShadowGenerator.QUALITY_MEDIUM;
+  shadowGenerator.bias = 0.0008;
+  shadowGenerator.normalBias = 0.02;
+  shadowGenerator.darkness = 0.32;
+} catch (e) {
+  shadowGenerator = null;
 }
-const bgRingGeo = new THREE.RingGeometry(11.5, 11.9, 64);
-const bgRingMat = new THREE.MeshBasicMaterial({ color: 0x1d4ed8, side: THREE.DoubleSide, transparent: true, opacity: 0.28 });
-const bgRing = new THREE.Mesh(bgRingGeo, bgRingMat);
-bgRing.position.set(0, 3.8, -13);
-bgGroup.add(bgRing);
-scene.add(bgGroup);
 
-let stageGroup = new THREE.Group();
-scene.add(stageGroup);
+// GlowLayer (toned down to avoid blown-out white glare)
+const glowLayer = new BABYLON.GlowLayer('glowLayer', scene, {
+  mainTextureFixedSize: isTouchDevice ? 256 : 512,
+  blurKernelSize: isTouchDevice ? 16 : 24
+});
+glowLayer.intensity = currentGraphicsConfig.glowIntensity;
 
-function buildStage(stageId) {
-  currentStage = STAGES[stageId] || STAGES['battlefield'];
+// Post-Processing Pipeline (ACES Tone Mapping, Bloom, FXAA, Dynamic Chromatic Aberration)
+let renderPipeline = null;
+try {
+  renderPipeline = new BABYLON.DefaultRenderingPipeline('pbrPipeline', true, scene, [camera]);
+  renderPipeline.samples = isTouchDevice ? 1 : 4;
+  renderPipeline.fxaaEnabled = true;
+  renderPipeline.bloomEnabled = true;
+  renderPipeline.bloomThreshold = currentGraphicsConfig.bloomThreshold;
+  renderPipeline.bloomWeight = currentGraphicsConfig.bloomWeight;
+  renderPipeline.bloomKernel = isTouchDevice ? 20 : 32;
+  renderPipeline.bloomScale = 0.5;
 
-  // Dispose previous stage meshes
-  while (stageGroup.children.length > 0) {
-    const child = stageGroup.children[0];
-    stageGroup.remove(child);
-    if (child.geometry) child.geometry.dispose();
-    if (child.material) child.material.dispose();
+  renderPipeline.imageProcessingEnabled = true;
+  renderPipeline.imageProcessing.toneMappingEnabled = true;
+  renderPipeline.imageProcessing.toneMappingType = BABYLON.ImageProcessingConfiguration.TONEMAPPING_ACES;
+  renderPipeline.imageProcessing.contrast = currentGraphicsConfig.contrast;
+  renderPipeline.imageProcessing.exposure = currentGraphicsConfig.exposure;
+  renderPipeline.imageProcessing.vignetteEnabled = true;
+  renderPipeline.imageProcessing.vignetteWeight = 1.1;
+  renderPipeline.imageProcessing.vignetteStretch = 0.4;
+  renderPipeline.imageProcessing.vignetteColor = new BABYLON.Color4(0.01, 0.02, 0.05, 0);
+
+  renderPipeline.chromaticAberrationEnabled = true;
+  renderPipeline.chromaticAberration.aberrationAmount = 0;
+  renderPipeline.chromaticAberration.radialIntensity = 0.9;
+} catch (e) {
+  renderPipeline = null;
+}
+
+function triggerChromaticPulse(amount = 18) {
+  gameState.chromaticPulse = Math.max(gameState.chromaticPulse, amount);
+}
+
+// Apply & Load graphics.json
+function applyGraphicsConfig(cfg) {
+  if (!cfg) return;
+  Object.assign(currentGraphicsConfig, cfg);
+
+  if (glowLayer) glowLayer.intensity = currentGraphicsConfig.glowIntensity;
+  if (renderPipeline) {
+    renderPipeline.bloomWeight = currentGraphicsConfig.bloomWeight;
+    renderPipeline.bloomThreshold = currentGraphicsConfig.bloomThreshold;
+    if (renderPipeline.imageProcessing) {
+      renderPipeline.imageProcessing.exposure = currentGraphicsConfig.exposure;
+      renderPipeline.imageProcessing.contrast = currentGraphicsConfig.contrast;
+    }
   }
+  scene.environmentIntensity = currentGraphicsConfig.envIntensity;
+  if (hemiLight) hemiLight.intensity = currentGraphicsConfig.hemiIntensity;
+  if (dirLight) dirLight.intensity = currentGraphicsConfig.keyIntensity;
+  if (rimLight) rimLight.intensity = currentGraphicsConfig.rimIntensity;
+}
 
-  scene.background = new THREE.Color(currentStage.bgHex);
-  scene.fog = new THREE.FogExp2(currentStage.bgHex, currentStage.fogDensity);
-  bgRingMat.color.setHex(currentStage.ringColor);
-  rimLight.color.setHex(currentStage.trimColor);
-
-  const st = currentStage;
-  const mainWidth = st.main.right - st.main.left;
-  const mainHeight = st.main.top - st.main.bottom;
-
-  // Main Solid Platform
-  const mainMesh = new THREE.Mesh(
-    new THREE.BoxGeometry(mainWidth, mainHeight, 3.8),
-    new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.55, metalness: 0.35 })
-  );
-  mainMesh.position.set(0, (st.main.top + st.main.bottom) / 2, 0);
-  mainMesh.receiveShadow = true;
-  mainMesh.castShadow = true;
-  stageGroup.add(mainMesh);
-
-  // Glowing Top Trim
-  const topTrim = new THREE.Mesh(
-    new THREE.BoxGeometry(mainWidth + 0.08, 0.16, 3.92),
-    new THREE.MeshStandardMaterial({
-      color: st.trimColor,
-      emissive: st.trimEmissive,
-      emissiveIntensity: 0.6,
-      roughness: 0.3
-    })
-  );
-  topTrim.position.set(0, st.main.top - 0.06, 0);
-  topTrim.receiveShadow = true;
-  stageGroup.add(topTrim);
-
-  // Tapered Base
-  const baseMesh = new THREE.Mesh(
-    new THREE.CylinderGeometry(mainWidth * 0.35, 1.5, 3.8, 6),
-    new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.7, metalness: 0.4 })
-  );
-  baseMesh.position.set(0, st.main.bottom - 1.6, 0);
-  stageGroup.add(baseMesh);
-
-  // Ledge Grab Indicators
-  st.ledges.forEach((ledge) => {
-    const indMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(0.32, 0.32, 4.02),
-      new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0xeab308, emissiveIntensity: 0.9 })
-    );
-    indMesh.position.set(ledge.x, ledge.y - 0.08, 0);
-    stageGroup.add(indMesh);
-  });
-
-  // Pass-Through Floating Platforms
-  st.passThrough.forEach((plat) => {
-    const pMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(plat.width, 0.18, 2.6),
-      new THREE.MeshStandardMaterial({
-        color: st.platColor,
-        emissive: st.platEmissive,
-        emissiveIntensity: 0.65,
-        transparent: true,
-        opacity: 0.8,
-        roughness: 0.2
-      })
-    );
-    pMesh.position.set(plat.x, plat.y - 0.09, 0);
-    pMesh.receiveShadow = true;
-    stageGroup.add(pMesh);
-  });
-
-  // Blast Zone Boundary Frame
-  const bzW = st.blastZones.right - st.blastZones.left;
-  const bzH = st.blastZones.top - st.blastZones.bottom;
-  const bzCenterY = (st.blastZones.top + st.blastZones.bottom) / 2;
-  const bzLine = new THREE.LineSegments(
-    new THREE.EdgesGeometry(new THREE.BoxGeometry(bzW, bzH, 0.1)),
-    new THREE.LineBasicMaterial({ color: 0x334155, transparent: true, opacity: 0.35 })
-  );
-  bzLine.position.set(0, bzCenterY, -0.5);
-  stageGroup.add(bzLine);
-
-  const stageBadge = document.getElementById('stage-badge');
-  if (stageBadge) stageBadge.textContent = `STAGE: ${st.name}`;
+async function loadGraphicsConfig() {
+  try {
+    const res = await fetch(`./graphics.json?t=${Date.now()}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    applyGraphicsConfig(data);
+  } catch (err) {
+    console.warn('graphics.json の読み込みに失敗したためデフォルト値を使用します:', err);
+    applyGraphicsConfig(currentGraphicsConfig);
+  }
 }
 
 // -----------------------------------------------------------------------------
-// 3. VFX & PROJECTILE SYSTEM
+// 3. PROCEDURAL PBR TEXTURES (NO EXTERNAL IMAGES OR .GLB NEEDED)
+// -----------------------------------------------------------------------------
+const sharedTextures = {};
+
+function initProceduralTextures() {
+  // 1) Carbon-Fiber Weave Normal Map
+  const carbonSize = 128;
+  const carbonTex = new BABYLON.DynamicTexture('carbonNormalTex', { width: carbonSize, height: carbonSize }, scene, true);
+  const cCtx = carbonTex.getContext();
+  const cImg = cCtx.createImageData(carbonSize, carbonSize);
+  const heights = new Float32Array(carbonSize * carbonSize);
+  for (let y = 0; y < carbonSize; y++) {
+    for (let x = 0; x < carbonSize; x++) {
+      const cellX = Math.floor(x / 8);
+      const cellY = Math.floor(y / 8);
+      const lx = (x % 8) / 8;
+      const ly = (y % 8) / 8;
+      const diag = (cellX + cellY) % 2 === 0;
+      heights[y * carbonSize + x] = diag ? Math.sin(lx * Math.PI) * 0.85 : Math.sin(ly * Math.PI) * 0.85;
+    }
+  }
+  for (let y = 0; y < carbonSize; y++) {
+    for (let x = 0; x < carbonSize; x++) {
+      const hL = heights[y * carbonSize + ((x - 1 + carbonSize) % carbonSize)];
+      const hR = heights[y * carbonSize + ((x + 1) % carbonSize)];
+      const hU = heights[((y - 1 + carbonSize) % carbonSize) * carbonSize + x];
+      const hD = heights[((y + 1) % carbonSize) * carbonSize + x];
+      const dx = (hL - hR) * 2.2;
+      const dy = (hU - hD) * 2.2;
+      const dz = 1.0;
+      const inv = 1 / Math.hypot(dx, dy, dz);
+      const i = (y * carbonSize + x) * 4;
+      cImg.data[i] = Math.floor((dx * inv * 0.5 + 0.5) * 255);
+      cImg.data[i + 1] = Math.floor((dy * inv * 0.5 + 0.5) * 255);
+      cImg.data[i + 2] = Math.floor((dz * inv * 0.5 + 0.5) * 255);
+      cImg.data[i + 3] = 255;
+    }
+  }
+  cCtx.putImageData(cImg, 0, 0);
+  carbonTex.update();
+  carbonTex.uScale = 3.5;
+  carbonTex.vScale = 3.5;
+  sharedTextures.carbonBump = carbonTex;
+
+  // 2) Hexagonal Energy Shield & Hologram Platform Texture
+  const hexSize = 256;
+  const hexTex = new BABYLON.DynamicTexture('hexGridTex', { width: hexSize, height: hexSize }, scene, true);
+  const hCtx = hexTex.getContext();
+  hCtx.fillStyle = 'rgba(130, 195, 255, 0.22)';
+  hCtx.fillRect(0, 0, hexSize, hexSize);
+  hCtx.strokeStyle = 'rgba(255, 255, 255, 0.96)';
+  hCtx.lineWidth = 2.6;
+  const r = 20;
+  const dxHex = r * 1.5;
+  const dyHex = r * Math.sqrt(3);
+  for (let row = -1; row < hexSize / dyHex + 2; row++) {
+    for (let col = -1; col < hexSize / dxHex + 2; col++) {
+      const cx = col * dxHex;
+      const cy = row * dyHex + (col % 2 === 0 ? 0 : dyHex * 0.5);
+      hCtx.beginPath();
+      for (let s = 0; s < 6; s++) {
+        const ang = (Math.PI / 3) * s;
+        const px = cx + r * Math.cos(ang);
+        const py = cy + r * Math.sin(ang);
+        if (s === 0) hCtx.moveTo(px, py);
+        else hCtx.lineTo(px, py);
+      }
+      hCtx.closePath();
+      hCtx.stroke();
+    }
+  }
+  hexTex.update();
+  hexTex.hasAlpha = true;
+  hexTex.getAlphaFromRGB = true;
+  hexTex.uScale = 2.5;
+  hexTex.vScale = 2.5;
+  sharedTextures.hexGrid = hexTex;
+
+  // 3) Armored Sci-Fi Stage Deck Albedo & Panel Normal Map
+  const deckSize = 512;
+  const deckAlbedo = new BABYLON.DynamicTexture('deckAlbedoTex', { width: deckSize, height: deckSize }, scene, true);
+  const daCtx = deckAlbedo.getContext();
+  daCtx.fillStyle = '#253144';
+  daCtx.fillRect(0, 0, deckSize, deckSize);
+
+  for (let i = 0; i < 420; i++) {
+    const y = Math.random() * deckSize;
+    daCtx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.05)';
+    daCtx.fillRect(0, y, deckSize, 1.5);
+  }
+  daCtx.strokeStyle = '#0e1522';
+  daCtx.lineWidth = 4;
+  for (let p = 0; p <= deckSize; p += 128) {
+    daCtx.beginPath(); daCtx.moveTo(p, 0); daCtx.lineTo(p, deckSize); daCtx.stroke();
+    daCtx.beginPath(); daCtx.moveTo(0, p); daCtx.lineTo(deckSize, p); daCtx.stroke();
+  }
+  daCtx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+  daCtx.lineWidth = 2;
+  for (let x = 0; x < deckSize; x += 128) {
+    for (let y = 0; y < deckSize; y += 128) {
+      daCtx.strokeRect(x + 8, y + 8, 112, 112);
+      daCtx.fillStyle = '#475569';
+      for (const bx of [x + 16, x + 112]) {
+        for (const by of [y + 16, y + 112]) {
+          daCtx.beginPath();
+          daCtx.arc(bx, by, 3, 0, Math.PI * 2);
+          daCtx.fill();
+        }
+      }
+    }
+  }
+  daCtx.save();
+  daCtx.fillStyle = 'rgba(250, 204, 21, 0.14)';
+  for (let x = -deckSize; x < deckSize * 2; x += 32) {
+    daCtx.beginPath();
+    daCtx.moveTo(x, 0);
+    daCtx.lineTo(x + 14, 0);
+    daCtx.lineTo(x - 10, 24);
+    daCtx.lineTo(x - 24, 24);
+    daCtx.closePath();
+    daCtx.fill();
+  }
+  daCtx.restore();
+  deckAlbedo.update();
+  deckAlbedo.uScale = 3.0;
+  deckAlbedo.vScale = 1.2;
+  sharedTextures.deckAlbedo = deckAlbedo;
+
+  const deckBump = new BABYLON.DynamicTexture('deckBumpTex', { width: 256, height: 256 }, scene, true);
+  const dbCtx = deckBump.getContext();
+  dbCtx.fillStyle = 'rgb(128,128,255)';
+  dbCtx.fillRect(0, 0, 256, 256);
+  for (let p = 0; p < 256; p += 64) {
+    dbCtx.fillStyle = 'rgb(70,128,240)';
+    dbCtx.fillRect(p, 0, 2, 256);
+    dbCtx.fillStyle = 'rgb(186,128,240)';
+    dbCtx.fillRect(p + 2, 0, 2, 256);
+    dbCtx.fillStyle = 'rgb(128,70,240)';
+    dbCtx.fillRect(0, p, 256, 2);
+    dbCtx.fillStyle = 'rgb(128,186,240)';
+    dbCtx.fillRect(0, p + 2, 256, 2);
+  }
+  deckBump.update();
+  deckBump.uScale = 3.0;
+  deckBump.vScale = 1.2;
+  sharedTextures.deckBump = deckBump;
+
+  // 4) Soft Radial Particle Flare Texture
+  const flareSize = 64;
+  const flareTex = new BABYLON.DynamicTexture('particleFlareTex', { width: flareSize, height: flareSize }, scene, true);
+  const fCtx = flareTex.getContext();
+  const grad = fCtx.createRadialGradient(32, 32, 2, 32, 32, 30);
+  grad.addColorStop(0, 'rgba(255,255,255,1)');
+  grad.addColorStop(0.35, 'rgba(255,255,255,0.75)');
+  grad.addColorStop(0.75, 'rgba(255,255,255,0.18)');
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
+  fCtx.fillStyle = grad;
+  fCtx.fillRect(0, 0, flareSize, flareSize);
+  flareTex.update();
+  flareTex.hasAlpha = true;
+  sharedTextures.particleFlare = flareTex;
+}
+
+initProceduralTextures();
+
+// -----------------------------------------------------------------------------
+// 4. HIGH-DETAIL PROCEDURAL STAGE BUILDER + IBL REFLECTION PROBE
+// -----------------------------------------------------------------------------
+let stageDisposables = [];
+let stageAnimNodes = [];
+let stageGlowExcluded = [];
+let stageReflectionProbe = null;
+let ambientParticleSystem = null;
+
+function excludeFromGlow(mesh) {
+  if (glowLayer && mesh) {
+    glowLayer.addExcludedMesh(mesh);
+    stageGlowExcluded.push(mesh);
+  }
+  return mesh;
+}
+
+function disposeCurrentStage() {
+  if (ambientParticleSystem) {
+    try { ambientParticleSystem.stop(); ambientParticleSystem.dispose(); } catch (e) {}
+    ambientParticleSystem = null;
+  }
+  if (stageReflectionProbe) {
+    try { stageReflectionProbe.dispose(); } catch (e) {}
+    stageReflectionProbe = null;
+  }
+  for (const m of stageGlowExcluded) {
+    try { glowLayer.removeExcludedMesh(m); } catch (e) {}
+  }
+  stageGlowExcluded = [];
+  for (const d of stageDisposables) {
+    try { d.dispose(); } catch (e) {}
+  }
+  stageDisposables = [];
+  stageAnimNodes = [];
+}
+
+function createSkyDomeTexture(st) {
+  const tex = new BABYLON.DynamicTexture(`skyTex_${st.id}`, { width: 1024, height: 512 }, scene, true);
+  const ctx = tex.getContext();
+
+  const grad = ctx.createLinearGradient(0, 0, 0, 512);
+  grad.addColorStop(0.0, st.skyTop);
+  grad.addColorStop(0.42, st.skyMid);
+  grad.addColorStop(0.62, st.skyHorizon);
+  grad.addColorStop(0.78, st.skyMid);
+  grad.addColorStop(1.0, st.skyBottom);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 1024, 512);
+
+  // Subtle nebula clouds
+  for (let i = 0; i < 14; i++) {
+    const cx = Math.random() * 1024;
+    const cy = 110 + Math.random() * 240;
+    const rx = 120 + Math.random() * 200;
+    const nGrad = ctx.createRadialGradient(cx, cy, 8, cx, cy, rx);
+    nGrad.addColorStop(0, st.sunColor + '10');
+    nGrad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = nGrad;
+    ctx.fillRect(cx - rx, cy - rx * 0.45, rx * 2, rx * 0.9);
+  }
+
+  // Calm starfield
+  const starCount = st.id === 'final' ? 180 : 110;
+  for (let i = 0; i < starCount; i++) {
+    const sx = Math.random() * 1024;
+    const sy = Math.random() * 340;
+    const sr = Math.random() * 1.4 + 0.4;
+    ctx.fillStyle = `rgba(255,255,255,${0.12 + Math.random() * 0.42})`;
+    ctx.beginPath();
+    ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Subtle horizon band
+  const band = ctx.createLinearGradient(0, 270, 0, 345);
+  band.addColorStop(0, 'rgba(255,255,255,0)');
+  band.addColorStop(0.5, st.sunColor + '1a');
+  band.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = band;
+  ctx.fillRect(0, 270, 1024, 75);
+
+  tex.update();
+  return tex;
+}
+
+function buildStage(stageId) {
+  disposeCurrentStage();
+  currentStage = STAGES[stageId] || STAGES['battlefield'];
+  const st = currentStage;
+
+  scene.fogColor = hexToColor3(st.fogHex);
+  scene.fogDensity = st.fogDensity;
+  rimLight.diffuse = hexToColor3(st.trimColor);
+  corePointLight.diffuse = hexToColor3(st.ambientBounce);
+  hemiLight.groundColor = hexToColor3(st.ambientBounce).scale(0.28);
+
+  const track = (obj) => { stageDisposables.push(obj); return obj; };
+
+  // 1) Procedural Sky Dome + ReflectionProbe IBL
+  const skyTex = track(createSkyDomeTexture(st));
+  const skyMat = track(new BABYLON.StandardMaterial(`skyMat_${st.id}`, scene));
+  skyMat.emissiveTexture = skyTex;
+  skyMat.disableLighting = true;
+  skyMat.backFaceCulling = false;
+  skyMat.fogEnabled = false;
+
+  const skyDome = track(BABYLON.MeshBuilder.CreateSphere('skyDome', {
+    diameter: 185, segments: 24, sideOrientation: BABYLON.Mesh.BACKSIDE
+  }, scene));
+  skyDome.material = skyMat;
+  skyDome.isPickable = false;
+  excludeFromGlow(skyDome);
+
+  try {
+    stageReflectionProbe = new BABYLON.ReflectionProbe(`stageIBL_${st.id}`, 128, scene, true);
+    stageReflectionProbe.renderList.push(skyDome);
+    stageReflectionProbe.refreshRate = BABYLON.RenderTargetTexture.REFRESHRATE_RENDER_ONCE;
+    scene.environmentTexture = stageReflectionProbe.cubeTexture;
+    scene.environmentIntensity = currentGraphicsConfig.envIntensity;
+  } catch (e) {
+    scene.environmentTexture = null;
+  }
+
+  // 2) Shared Stage PBR Materials (calm matte-metal contrast so fighters pop)
+  const deckMat = track(new BABYLON.PBRMaterial(`deckMat_${st.id}`, scene));
+  deckMat.albedoColor = hexToColor3(st.deckColor);
+  deckMat.albedoTexture = sharedTextures.deckAlbedo;
+  deckMat.bumpTexture = sharedTextures.deckBump;
+  deckMat.bumpTexture.level = 0.6;
+  deckMat.metallic = 0.48;
+  deckMat.roughness = 0.56;
+  deckMat.clearCoat.isEnabled = true;
+  deckMat.clearCoat.intensity = 0.12;
+  deckMat.clearCoat.roughness = 0.35;
+
+  const chassisMat = track(new BABYLON.PBRMaterial(`chassisMat_${st.id}`, scene));
+  chassisMat.albedoColor = new BABYLON.Color3(0.09, 0.12, 0.18);
+  chassisMat.metallic = 0.72;
+  chassisMat.roughness = 0.52;
+  chassisMat.bumpTexture = sharedTextures.carbonBump;
+  chassisMat.bumpTexture.level = 0.4;
+
+  const trimGlowMat = track(new BABYLON.PBRMaterial(`trimGlow_${st.id}`, scene));
+  trimGlowMat.albedoColor = hexToColor3(st.trimColor);
+  trimGlowMat.emissiveColor = hexToColor3(st.trimEmissive).scale(0.55);
+  trimGlowMat.metallic = 0.25;
+  trimGlowMat.roughness = 0.25;
+
+  const bgDimGlowMat = track(new BABYLON.StandardMaterial(`bgDimGlow_${st.id}`, scene));
+  bgDimGlowMat.emissiveColor = hexToColor3(st.trimEmissive).scale(0.36);
+  bgDimGlowMat.disableLighting = true;
+  bgDimGlowMat.alpha = 0.42;
+
+  const ledgeGlowMat = track(new BABYLON.PBRMaterial(`ledgeGlow_${st.id}`, scene));
+  ledgeGlowMat.albedoColor = hexToColor3(0xfde047);
+  ledgeGlowMat.emissiveColor = hexToColor3(0xeab308).scale(0.55);
+  ledgeGlowMat.metallic = 0.2;
+  ledgeGlowMat.roughness = 0.2;
+
+  const platMat = track(new BABYLON.PBRMaterial(`platMat_${st.id}`, scene));
+  platMat.albedoColor = hexToColor3(st.platColor);
+  platMat.emissiveColor = hexToColor3(st.platEmissive).scale(0.42);
+  platMat.emissiveTexture = sharedTextures.hexGrid;
+  platMat.metallic = 0.3;
+  platMat.roughness = 0.25;
+  platMat.alpha = 0.68;
+
+  const mainW = st.main.right - st.main.left;
+  const mainH = st.main.top - st.main.bottom;
+
+  // 3) Multi-Layered Main Armored Deck
+  const deckSlab = track(BABYLON.MeshBuilder.CreateBox('mainDeck', {
+    width: mainW, height: 0.72, depth: 4.1
+  }, scene));
+  deckSlab.position.set(0, st.main.top - 0.36, 0);
+  deckSlab.material = deckMat;
+  deckSlab.receiveShadows = true;
+
+  for (const zSide of [-2.08, 2.08]) {
+    const rail = track(BABYLON.MeshBuilder.CreateBox('deckRail', {
+      width: mainW - 0.2, height: 0.06, depth: 0.10
+    }, scene));
+    rail.position.set(0, st.main.top - 0.12, zSide);
+    rail.material = bgDimGlowMat;
+    excludeFromGlow(rail);
+  }
+
+  const centerLine = track(BABYLON.MeshBuilder.CreateBox('deckCenterLine', {
+    width: mainW * 0.76, height: 0.02, depth: 0.08
+  }, scene));
+  centerLine.position.set(0, st.main.top - 0.005, 0);
+  centerLine.material = bgDimGlowMat;
+  excludeFromGlow(centerLine);
+
+  const hull = track(BABYLON.MeshBuilder.CreateBox('mainHull', {
+    width: mainW - 0.6, height: mainH - 0.72, depth: 3.5
+  }, scene));
+  hull.position.set(0, st.main.bottom + (mainH - 0.72) * 0.5, 0);
+  hull.material = chassisMat;
+  hull.receiveShadows = true;
+
+  const ribCount = 5;
+  for (let i = 0; i < ribCount; i++) {
+    const rx = -mainW * 0.38 + (mainW * 0.76 * i) / (ribCount - 1);
+    const rib = track(BABYLON.MeshBuilder.CreateBox(`hullRib_${i}`, {
+      width: 0.34, height: mainH - 0.5, depth: 3.92
+    }, scene));
+    rib.position.set(rx, st.main.top - mainH * 0.52, 0);
+    rib.material = chassisMat;
+  }
+
+  const underCone = track(BABYLON.MeshBuilder.CreateCylinder('underCore', {
+    diameterTop: mainW * 0.56, diameterBottom: 2.2, height: 3.6, tessellation: 8
+  }, scene));
+  underCone.position.set(0, st.main.bottom - 1.75, 0);
+  underCone.material = chassisMat;
+
+  const coreRing = track(BABYLON.MeshBuilder.CreateTorus('coreRing', {
+    diameter: 4.8, thickness: 0.2, tessellation: 32
+  }, scene));
+  coreRing.position.set(0, st.main.bottom - 1.6, 0);
+  coreRing.material = bgDimGlowMat;
+  excludeFromGlow(coreRing);
+  stageAnimNodes.push({ node: coreRing, rotY: 0.85 });
+
+  for (const side of [-1, 1]) {
+    const podX = side * (mainW * 0.34);
+    const pod = track(BABYLON.MeshBuilder.CreateCylinder(`thrPod_${side}`, {
+      diameterTop: 1.5, diameterBottom: 1.0, height: 1.9, tessellation: 12
+    }, scene));
+    pod.position.set(podX, st.main.bottom - 0.8, 0);
+    pod.material = chassisMat;
+
+    const nozzleGlow = track(BABYLON.MeshBuilder.CreateDisc(`thrGlow_${side}`, {
+      radius: 0.45, tessellation: 16
+    }, scene));
+    nozzleGlow.rotation.x = Math.PI / 2;
+    nozzleGlow.position.set(podX, st.main.bottom - 1.76, 0);
+    nozzleGlow.material = bgDimGlowMat;
+    excludeFromGlow(nozzleGlow);
+  }
+
+  // 4) Ledge Grab Bumpers
+  st.ledges.forEach((ledge, idx) => {
+    const housing = track(BABYLON.MeshBuilder.CreateBox(`ledgeHouse_${idx}`, {
+      width: 0.46, height: 0.48, depth: 4.22
+    }, scene));
+    housing.position.set(ledge.x - ledge.side * 0.16, ledge.y - 0.24, 0);
+    housing.material = chassisMat;
+
+    const beacon = track(BABYLON.MeshBuilder.CreateBox(`ledgeBeacon_${idx}`, {
+      width: 0.22, height: 0.22, depth: 4.32
+    }, scene));
+    beacon.position.set(ledge.x, ledge.y - 0.10, 0);
+    beacon.material = ledgeGlowMat;
+  });
+
+  // 5) Pass-Through Platforms
+  st.passThrough.forEach((plat, idx) => {
+    const pSlab = track(BABYLON.MeshBuilder.CreateBox(`passPlat_${idx}`, {
+      width: plat.width, height: 0.14, depth: 2.5
+    }, scene));
+    pSlab.position.set(plat.x, plat.y - 0.07, 0);
+    pSlab.material = platMat;
+    pSlab.receiveShadows = true;
+
+    for (const side of [-1, 1]) {
+      const cap = track(BABYLON.MeshBuilder.CreateBox(`platCap_${idx}_${side}`, {
+        width: 0.24, height: 0.28, depth: 2.68
+      }, scene));
+      cap.position.set(plat.x + side * (plat.width * 0.5), plat.y - 0.08, 0);
+      cap.material = chassisMat;
+
+      const capGlow = track(BABYLON.MeshBuilder.CreateBox(`platCapGlow_${idx}_${side}`, {
+        width: 0.28, height: 0.06, depth: 2.74
+      }, scene));
+      capGlow.position.set(plat.x + side * (plat.width * 0.5), plat.y - 0.08, 0);
+      capGlow.material = bgDimGlowMat;
+      excludeFromGlow(capGlow);
+    }
+  });
+
+  // 6) Stage-Unique Cinematic Background Architecture (excluded from Glow)
+  const bgMat = track(new BABYLON.PBRMaterial(`bgPillarMat_${st.id}`, scene));
+  bgMat.albedoColor = hexToColor3(st.deckColor).scale(1.15);
+  bgMat.metallic = 0.45;
+  bgMat.roughness = 0.62;
+
+  const ringMat = track(new BABYLON.StandardMaterial(`bgRingMat_${st.id}`, scene));
+  ringMat.emissiveColor = hexToColor3(st.ringColor).scale(0.30);
+  ringMat.disableLighting = true;
+  ringMat.alpha = 0.24;
+
+  if (st.id === 'final') {
+    const bhCore = track(BABYLON.MeshBuilder.CreateSphere('bhCore', { diameter: 11.5, segments: 28 }, scene));
+    bhCore.position.set(0, 4.5, -26);
+    const bhMat = track(new BABYLON.StandardMaterial('bhMat', scene));
+    bhMat.emissiveColor = new BABYLON.Color3(0.01, 0.0, 0.03);
+    bhMat.disableLighting = true;
+    bhCore.material = bhMat;
+    excludeFromGlow(bhCore);
+
+    const bhHalo = track(BABYLON.MeshBuilder.CreateTorus('bhHalo', { diameter: 13.4, thickness: 0.42, tessellation: 48 }, scene));
+    bhHalo.position.set(0, 4.5, -26);
+    bhHalo.rotation.x = Math.PI / 2;
+    bhHalo.material = bgDimGlowMat;
+    excludeFromGlow(bhHalo);
+
+    const accDisk = track(BABYLON.MeshBuilder.CreateTorus('accDisk', { diameter: 28, thickness: 0.28, tessellation: 64 }, scene));
+    accDisk.position.set(0, 4.5, -26);
+    accDisk.rotation.set(1.22, 0.22, 0);
+    accDisk.material = ringMat;
+    excludeFromGlow(accDisk);
+    stageAnimNodes.push({ node: accDisk, rotZ: 0.28 });
+
+    const accDisk2 = track(BABYLON.MeshBuilder.CreateTorus('accDisk2', { diameter: 21, thickness: 0.16, tessellation: 56 }, scene));
+    accDisk2.position.set(0, 4.5, -26);
+    accDisk2.rotation.set(1.32, -0.3, 0);
+    accDisk2.material = ringMat;
+    excludeFromGlow(accDisk2);
+    stageAnimNodes.push({ node: accDisk2, rotZ: -0.45 });
+
+    for (let i = -4; i <= 4; i++) {
+      if (i === 0) continue;
+      const mono = track(BABYLON.MeshBuilder.CreatePolyhedron(`mono_${i}`, { type: 1, size: 1.4 + Math.abs(i % 2) * 0.9 }, scene));
+      mono.position.set(i * 6.5, -2 + (i % 3) * 4.2, -16 - Math.abs(i) * 2.5);
+      mono.material = bgMat;
+      stageAnimNodes.push({ node: mono, rotY: 0.25 * (i % 2 ? 1 : -1), bobY: 0.6, baseY: mono.position.y, phase: i });
+    }
+  } else if (st.id === 'twin_peaks') {
+    const forgeSun = track(BABYLON.MeshBuilder.CreateSphere('forgeSun', { diameter: 16, segments: 24 }, scene));
+    forgeSun.position.set(0, 2.5, -36);
+    const sunMat = track(new BABYLON.StandardMaterial('forgeSunMat', scene));
+    sunMat.emissiveColor = hexToColor3(0xea580c).scale(0.55);
+    sunMat.disableLighting = true;
+    forgeSun.material = sunMat;
+    excludeFromGlow(forgeSun);
+
+    for (let i = -5; i <= 5; i++) {
+      const h = 24 + Math.abs(i % 3) * 10;
+      const tower = track(BABYLON.MeshBuilder.CreateBox(`forgeTower_${i}`, { width: 2.8, height: h, depth: 2.8 }, scene));
+      tower.position.set(i * 7.2, -4 + (i % 2) * 2.5, -18 - Math.abs(i) * 2.2);
+      tower.material = bgMat;
+
+      const lavaStrip = track(BABYLON.MeshBuilder.CreateBox(`forgeGlow_${i}`, { width: 0.28, height: h * 0.78, depth: 2.9 }, scene));
+      lavaStrip.position.set(tower.position.x, tower.position.y, tower.position.z);
+      lavaStrip.material = bgDimGlowMat;
+      excludeFromGlow(lavaStrip);
+    }
+
+    const forgeRing = track(BABYLON.MeshBuilder.CreateTorus('forgeRing', { diameter: 25, thickness: 0.26, tessellation: 48 }, scene));
+    forgeRing.position.set(0, 3.5, -19);
+    forgeRing.rotation.x = Math.PI / 2;
+    forgeRing.material = ringMat;
+    excludeFromGlow(forgeRing);
+    stageAnimNodes.push({ node: forgeRing, rotZ: 0.18 });
+  } else {
+    for (let i = -5; i <= 5; i++) {
+      const h = 18 + Math.abs(i % 3) * 8;
+      const spire = track(BABYLON.MeshBuilder.CreateCylinder(`citadelSpire_${i}`, {
+        diameterTop: 1.4, diameterBottom: 2.6, height: h, tessellation: 6
+      }, scene));
+      spire.position.set(i * 6.8, -3 + (i % 2) * 3.2, -17 - Math.abs(i) * 2.0);
+      spire.rotation.y = i * 0.25;
+      spire.material = bgMat;
+
+      const band = track(BABYLON.MeshBuilder.CreateTorus(`spireRing_${i}`, {
+        diameter: 2.9, thickness: 0.12, tessellation: 18
+      }, scene));
+      band.position.set(spire.position.x, spire.position.y + h * 0.22, spire.position.z);
+      band.material = bgDimGlowMat;
+      excludeFromGlow(band);
+    }
+
+    const outerRing = track(BABYLON.MeshBuilder.CreateTorus('astroRingOuter', {
+      diameter: 26, thickness: 0.24, tessellation: 64
+    }, scene));
+    outerRing.position.set(0, 4.2, -16);
+    outerRing.rotation.x = Math.PI / 2;
+    outerRing.material = ringMat;
+    excludeFromGlow(outerRing);
+    stageAnimNodes.push({ node: outerRing, rotZ: 0.16 });
+
+    const innerRing = track(BABYLON.MeshBuilder.CreateTorus('astroRingInner', {
+      diameter: 18, thickness: 0.14, tessellation: 48
+    }, scene));
+    innerRing.position.set(0, 4.2, -16);
+    innerRing.rotation.set(Math.PI / 2 + 0.28, 0.2, 0);
+    innerRing.material = bgDimGlowMat;
+    excludeFromGlow(innerRing);
+    stageAnimNodes.push({ node: innerRing, rotZ: -0.32 });
+  }
+
+  // 7) Subtle Blast Zone Frame Lines
+  const bz = st.blastZones;
+  const bzPoints = [
+    new BABYLON.Vector3(bz.left, bz.bottom, -0.5),
+    new BABYLON.Vector3(bz.right, bz.bottom, -0.5),
+    new BABYLON.Vector3(bz.right, bz.top, -0.5),
+    new BABYLON.Vector3(bz.left, bz.top, -0.5),
+    new BABYLON.Vector3(bz.left, bz.bottom, -0.5)
+  ];
+  const bzLines = track(BABYLON.MeshBuilder.CreateLines('blastZoneLines', { points: bzPoints }, scene));
+  bzLines.color = hexToColor3(st.trimColor);
+  bzLines.alpha = 0.18;
+
+  // 8) Subtle Ambient Atmosphere Dust
+  try {
+    const amb = new BABYLON.ParticleSystem(`amb_${st.id}`, isTouchDevice ? 45 : 90, scene);
+    amb.particleTexture = sharedTextures.particleFlare;
+    amb.emitter = new BABYLON.Vector3(0, -4, -3);
+    amb.minEmitBox = new BABYLON.Vector3(-18, -4, -10);
+    amb.maxEmitBox = new BABYLON.Vector3(18, 12, 4);
+    const c1 = hexToColor3(st.trimColor);
+    amb.color1 = new BABYLON.Color4(c1.r, c1.g, c1.b, 0.24);
+    amb.color2 = new BABYLON.Color4(1, 1, 1, 0.14);
+    amb.colorDead = new BABYLON.Color4(c1.r, c1.g, c1.b, 0);
+    amb.minSize = 0.05;
+    amb.maxSize = 0.14;
+    amb.minLifeTime = 2.6;
+    amb.maxLifeTime = 5.4;
+    amb.emitRate = isTouchDevice ? 8 : 16;
+    amb.blendMode = BABYLON.ParticleSystem.BLENDMODE_ADD;
+    amb.direction1 = new BABYLON.Vector3(-0.6, 0.8, -0.2);
+    amb.direction2 = new BABYLON.Vector3(0.6, 2.2, 0.2);
+    amb.minEmitPower = 0.5;
+    amb.maxEmitPower = 1.4;
+    amb.start();
+    ambientParticleSystem = amb;
+  } catch (e) {}
+
+  const stageBadge = document.getElementById('stage-badge');
+  if (stageBadge) stageBadge.textContent = `STAGE: ${st.subName}`;
+}
+
+// -----------------------------------------------------------------------------
+// 5. LIVE 3D SHOWCASE FIGHTERS (TITLE & LOBBY REAL-TIME PREVIEW)
+// -----------------------------------------------------------------------------
+function clearShowcaseFighters() {
+  for (const f of showcaseFighters) f.dispose();
+  showcaseFighters = [];
+}
+
+function rebuildShowcaseFighters() {
+  clearShowcaseFighters();
+  if (gameState.screen === 'battle') return;
+
+  if (gameState.screen === 'title') {
+    const lineup = [
+      { slot: 0, charId: 'balanced', x: -3.4, facing: 1 },
+      { slot: 1, charId: 'speed',    x: -1.15, facing: 1 },
+      { slot: 2, charId: 'power',    x:  1.25, facing: -1 },
+      { slot: 3, charId: 'floaty',   x:  3.45, facing: -1 }
+    ];
+    for (const item of lineup) {
+      const f = new Fighter(item.slot, `${item.slot + 1}P`, item.charId, item.x, true);
+      f.facing = item.facing;
+      f.y = currentStage.main.top;
+      f.syncTransform();
+      showcaseFighters.push(f);
+    }
+  } else if (gameState.screen === 'lobby') {
+    const activeSlots = lobbyState.slots.filter((s) => s.type !== 'off');
+    const count = activeSlots.length;
+    const spacing = count <= 2 ? 4.0 : (count === 3 ? 3.2 : 2.65);
+    activeSlots.forEach((slotCfg, i) => {
+      const x = (i - (count - 1) / 2) * spacing;
+      const f = new Fighter(slotCfg.slot, `${slotCfg.slot + 1}P`, slotCfg.charId, x, true);
+      f.facing = x <= 0 ? 1 : -1;
+      f.y = currentStage.main.top;
+      f.syncTransform();
+      showcaseFighters.push(f);
+    });
+  }
+}
+
+// -----------------------------------------------------------------------------
+// 6. VFX & PROJECTILE SYSTEM
 // -----------------------------------------------------------------------------
 const vfxList = [];
 const projectiles = [];
@@ -222,9 +863,6 @@ function emitVFX(type, x, y, color = 0x38bdf8, count = 12, scale = 1.0) {
   }
 }
 
-// -----------------------------------------------------------------------------
-// VISUAL JUICE HELPERS (SpeedLines & Finish Zoom)
-// -----------------------------------------------------------------------------
 let speedLinesTimeout = null;
 function triggerSpeedLines() {
   const el = document.getElementById('speed-lines-overlay');
@@ -237,6 +875,7 @@ function triggerSpeedLines() {
 function activateFinishZoomVisual(targetSlot) {
   gameState.finishZoomTimer = 0.42;
   gameState.finishZoomTargetSlot = targetSlot;
+  triggerChromaticPulse(28);
   canvas.classList.add('finish-zoom-active');
   const fzOverlay = document.getElementById('finish-zoom-overlay');
   if (fzOverlay) fzOverlay.classList.remove('hidden');
@@ -246,10 +885,8 @@ function activateFinishZoomVisual(targetSlot) {
 function checkAndTriggerFinishZoom(victim, attacker) {
   if (victim.finishZoomUsed || gameState.finishZoomTimer > 0) return;
   const living = activeFighters.filter((f) => !f.eliminated);
-  // Trigger only in 1v1 (2 survivors left) when victim is on their last stock (1)
   if (living.length !== 2 || victim.stocks !== 1) return;
 
-  // Forward-simulate victim trajectory for ~55 frames to predict guaranteed blast-zone KO
   let sx = victim.x;
   let sy = victim.y;
   let svx = victim.vx;
@@ -266,7 +903,6 @@ function checkAndTriggerFinishZoom(victim, attacker) {
     sx += svx * dtStep;
     sy += svy * dtStep;
 
-    // If trajectory hits stage floor or side walls, KO is not guaranteed
     if (
       sy <= st.top && sy >= st.bottom &&
       sx + victim.radius * 0.65 >= st.left &&
@@ -284,41 +920,117 @@ function checkAndTriggerFinishZoom(victim, attacker) {
   }
 }
 
+function createUnlitMat(name, hexColor, alpha = 1.0, intensity = 1.1) {
+  const mat = new BABYLON.StandardMaterial(name, scene);
+  mat.emissiveColor = hexToColor3(hexColor).scale(intensity);
+  mat.disableLighting = true;
+  mat.alpha = alpha;
+  mat.backFaceCulling = false;
+  return mat;
+}
+
 function spawnNeonTrail(x, y, colorHex = 0x38bdf8) {
-  const mesh = new THREE.Mesh(
-    new THREE.RingGeometry(0.14, 0.36, 16),
-    new THREE.MeshBasicMaterial({ color: colorHex, side: THREE.DoubleSide, transparent: true, opacity: 0.92 })
-  );
+  const mesh = BABYLON.MeshBuilder.CreateTorus('vfx_neon', { diameter: 0.68, thickness: 0.12, tessellation: 16 }, scene);
+  const mat = createUnlitMat('vfx_neonMat', colorHex, 0.8, 1.1);
+  mesh.material = mat;
+  mesh.rotation.x = Math.PI / 2;
   mesh.position.set(x, y, -0.05);
-  scene.add(mesh);
-  vfxList.push({ type: 'neontrail', mesh, life: 0, maxLife: 0.34 });
+  vfxList.push({ type: 'neontrail', mesh, mat, life: 0, maxLife: 0.34 });
+}
+
+function spawnJumpRing(x, y, color = 0x38bdf8) {
+  const mesh = BABYLON.MeshBuilder.CreateTorus('vfx_ring', { diameter: 0.56, thickness: 0.08, tessellation: 24 }, scene);
+  const mat = createUnlitMat('vfx_ringMat', color, 0.85, 1.1);
+  mesh.material = mat;
+  mesh.position.set(x, y + 0.04, 0);
+  vfxList.push({ type: 'ring', mesh, mat, life: 0, maxLife: 0.28 });
+}
+
+function spawnHitBurst(x, y, color = 0xfef08a, count = 14, scale = 1.0) {
+  const flash = BABYLON.MeshBuilder.CreateSphere('vfx_flash', { diameter: 1.0 * scale, segments: 12 }, scene);
+  const flashMat = createUnlitMat('vfx_flashMat', 0xffffff, 0.9, 1.3);
+  flash.material = flashMat;
+  flash.position.set(x, y, 0.32);
+  vfxList.push({ type: 'flash', mesh: flash, mat: flashMat, life: 0, maxLife: 0.14 });
+
+  const wave = BABYLON.MeshBuilder.CreateTorus('vfx_wave', { diameter: 0.7 * scale, thickness: 0.07, tessellation: 20 }, scene);
+  const waveMat = createUnlitMat('vfx_waveMat', color, 0.85, 1.2);
+  wave.material = waveMat;
+  wave.rotation.x = Math.PI / 2;
+  wave.position.set(x, y, 0.26);
+  vfxList.push({ type: 'wave', mesh: wave, mat: waveMat, life: 0, maxLife: 0.22 });
+
+  try {
+    const ps = new BABYLON.ParticleSystem('hitSparks', Math.max(20, count * 2), scene);
+    ps.particleTexture = sharedTextures.particleFlare;
+    ps.emitter = new BABYLON.Vector3(x, y, 0.22);
+    const c = hexToColor3(color);
+    ps.color1 = new BABYLON.Color4(1, 1, 1, 1);
+    ps.color2 = new BABYLON.Color4(c.r, c.g, c.b, 1);
+    ps.colorDead = new BABYLON.Color4(c.r, c.g, c.b, 0);
+    ps.minSize = 0.14 * scale;
+    ps.maxSize = 0.34 * scale;
+    ps.minLifeTime = 0.18;
+    ps.maxLifeTime = 0.36;
+    ps.manualEmitCount = Math.min(48, Math.floor(count * 1.5));
+    ps.blendMode = BABYLON.ParticleSystem.BLENDMODE_ADD;
+    ps.direction1 = new BABYLON.Vector3(-1, -1, -0.4);
+    ps.direction2 = new BABYLON.Vector3(1, 1, 0.4);
+    ps.minEmitPower = 6 * scale;
+    ps.maxEmitPower = 15 * scale;
+    ps.gravity = new BABYLON.Vector3(0, -14, 0);
+    ps.disposeOnStop = true;
+    ps.targetStopDuration = 0.08;
+    ps.start();
+  } catch (e) {}
+}
+
+function spawnSmokeTrail(x, y, highDamage = false) {
+  const mesh = BABYLON.MeshBuilder.CreateSphere('vfx_smoke', { diameter: highDamage ? 0.46 : 0.32, segments: 8 }, scene);
+  const mat = createUnlitMat('vfx_smokeMat', highDamage ? 0xf97316 : 0xe2e8f0, 0.65, highDamage ? 1.1 : 0.65);
+  mesh.material = mat;
+  mesh.position.set(x + (Math.random() - 0.5) * 0.28, y + (Math.random() - 0.5) * 0.28, -0.1);
+  vfxList.push({
+    type: 'smoke', mesh, mat,
+    vx: (Math.random() - 0.5) * 1.2, vy: 0.8 + Math.random() * 1.2,
+    life: 0, maxLife: 0.32
+  });
+}
+
+function spawnKOBeam(x, y, colorHex) {
+  const angle = Math.atan2(-y, -x);
+  const beam = BABYLON.MeshBuilder.CreateCylinder('vfx_kobeam', {
+    diameterTop: 0.4, diameterBottom: 4.4, height: 28, tessellation: 18, hasRings: false
+  }, scene);
+  const mat = createUnlitMat('vfx_kobeamMat', colorHex, 0.88, 1.45);
+  beam.material = mat;
+  beam.position.set(x, y, 0);
+  beam.rotation.z = angle - Math.PI / 2;
+  vfxList.push({ type: 'kobeam', mesh: beam, mat, life: 0, maxLife: 0.55 });
+  triggerChromaticPulse(24);
+  spawnHitBurst(Math.max(-18, Math.min(18, x)), Math.max(-11, Math.min(15, y)), colorHex, 26, 1.8);
 }
 
 function spawnProjectile(owner) {
   const spec = owner.charSpec;
   const dir = owner.facing;
-  const startX = owner.x + dir * (owner.radius + 0.42);
+  const startX = owner.x + dir * (owner.radius + 0.44);
   const startY = owner.y + 0.88;
 
-  const geo = new THREE.SphereGeometry(spec.projRadius, 14, 14);
-  const mat = new THREE.MeshBasicMaterial({ color: owner.accentColor });
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.position.set(startX, startY, 0.1);
+  const mesh = BABYLON.MeshBuilder.CreateSphere('proj_outer', { diameter: spec.projRadius * 2, segments: 14 }, scene);
+  const mat = createUnlitMat('proj_mat', owner.accentColor, 0.88, 1.35);
+  mesh.material = mat;
+  mesh.position.set(startX, startY, 0.12);
 
-  const core = new THREE.Mesh(
-    new THREE.SphereGeometry(spec.projRadius * 0.52, 10, 10),
-    new THREE.MeshBasicMaterial({ color: 0xffffff })
-  );
-  mesh.add(core);
-  scene.add(mesh);
+  const core = BABYLON.MeshBuilder.CreateSphere('proj_core', { diameter: spec.projRadius * 1.05, segments: 10 }, scene);
+  const coreMat = createUnlitMat('proj_coreMat', 0xffffff, 1.0, 1.6);
+  core.material = coreMat;
+  core.parent = mesh;
 
   projectiles.push({
-    owner,
-    mesh,
-    x: startX,
-    y: startY,
-    vx: dir * spec.projSpeed,
-    vy: 0,
+    owner, mesh, mat, core, coreMat,
+    x: startX, y: startY,
+    vx: dir * spec.projSpeed, vy: 0,
     radius: spec.projRadius,
     damage: spec.projDmg,
     baseKB: 3.4 * spec.kbMult,
@@ -328,8 +1040,14 @@ function spawnProjectile(owner) {
   });
 }
 
+function disposeProjectile(p) {
+  try { p.core.dispose(); } catch (e) {}
+  try { p.coreMat.dispose(); } catch (e) {}
+  try { p.mesh.dispose(); } catch (e) {}
+  try { p.mat.dispose(); } catch (e) {}
+}
+
 function updateProjectiles(dt, fighters) {
-  // 1. Projectile vs Projectile Clashing
   for (let i = 0; i < projectiles.length; i++) {
     const p1 = projectiles[i];
     if (p1.life <= 0) continue;
@@ -350,7 +1068,7 @@ function updateProjectiles(dt, fighters) {
     p.life -= dt;
     p.x += p.vx * dt;
     p.y += p.vy * dt;
-    p.mesh.position.set(p.x, p.y, 0.1);
+    p.mesh.position.set(p.x, p.y, 0.12);
     p.mesh.rotation.z += dt * 15;
 
     let remove = p.life <= 0;
@@ -359,7 +1077,6 @@ function updateProjectiles(dt, fighters) {
       for (const target of fighters) {
         if (!target || target === p.owner || target.eliminated) continue;
 
-        // 2. Melee Attack Hitbox Clanks / Destroys Opposing Projectiles
         if (target.state === 'attack' && target.attackType && ATTACK_DATA[target.attackType]) {
           const atk = ATTACK_DATA[target.attackType];
           if (atk.radius > 0 && target.attackFrame >= atk.startup && target.attackFrame < atk.startup + atk.active) {
@@ -400,9 +1117,7 @@ function updateProjectiles(dt, fighters) {
     }
 
     if (remove) {
-      scene.remove(p.mesh);
-      p.mesh.geometry.dispose();
-      p.mesh.material.dispose();
+      disposeProjectile(p);
       projectiles.splice(i, 1);
     }
   }
@@ -410,75 +1125,9 @@ function updateProjectiles(dt, fighters) {
 
 function clearAllProjectiles() {
   for (let i = projectiles.length - 1; i >= 0; i--) {
-    scene.remove(projectiles[i].mesh);
-    projectiles[i].mesh.geometry.dispose();
-    projectiles[i].mesh.material.dispose();
+    disposeProjectile(projectiles[i]);
   }
   projectiles.length = 0;
-}
-
-function spawnJumpRing(x, y, color = 0x38bdf8) {
-  const mesh = new THREE.Mesh(
-    new THREE.RingGeometry(0.18, 0.34, 24),
-    new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, transparent: true, opacity: 0.9 })
-  );
-  mesh.rotation.x = Math.PI / 2;
-  mesh.position.set(x, y, 0);
-  scene.add(mesh);
-  vfxList.push({ type: 'ring', mesh, life: 0, maxLife: 0.28 });
-}
-
-function spawnHitBurst(x, y, color = 0xfef08a, count = 12, scale = 1.0) {
-  const flash = new THREE.Mesh(
-    new THREE.SphereGeometry(0.55 * scale, 14, 14),
-    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.95 })
-  );
-  flash.position.set(x, y, 0.3);
-  scene.add(flash);
-  vfxList.push({ type: 'flash', mesh: flash, life: 0, maxLife: 0.14 });
-
-  for (let i = 0; i < count; i++) {
-    const p = new THREE.Mesh(
-      new THREE.SphereGeometry(0.11 * scale, 8, 8),
-      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 1 })
-    );
-    p.position.set(x, y, 0.2);
-    const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.4;
-    const speed = (6 + Math.random() * 10) * scale;
-    scene.add(p);
-    vfxList.push({
-      type: 'particle', mesh: p,
-      vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, vz: (Math.random() - 0.5) * 4,
-      life: 0, maxLife: 0.25 + Math.random() * 0.15
-    });
-  }
-}
-
-function spawnSmokeTrail(x, y, highDamage = false) {
-  const mesh = new THREE.Mesh(
-    new THREE.SphereGeometry(highDamage ? 0.26 : 0.18, 8, 8),
-    new THREE.MeshBasicMaterial({ color: highDamage ? 0xf97316 : 0xe2e8f0, transparent: true, opacity: 0.75 })
-  );
-  mesh.position.set(x + (Math.random() - 0.5) * 0.3, y + (Math.random() - 0.5) * 0.3, -0.1);
-  scene.add(mesh);
-  vfxList.push({
-    type: 'smoke', mesh,
-    vx: (Math.random() - 0.5) * 1.2, vy: 0.8 + Math.random() * 1.2, vz: 0,
-    life: 0, maxLife: 0.32
-  });
-}
-
-function spawnKOBeam(x, y, colorHex) {
-  const angle = Math.atan2(-y, -x);
-  const beam = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.2, 2.2, 26, 16, 1, true),
-    new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.9, side: THREE.DoubleSide })
-  );
-  beam.position.set(x, y, 0);
-  beam.rotation.z = angle - Math.PI / 2;
-  scene.add(beam);
-  vfxList.push({ type: 'kobeam', mesh: beam, life: 0, maxLife: 0.55 });
-  spawnHitBurst(Math.max(-18, Math.min(18, x)), Math.max(-11, Math.min(15, y)), colorHex, 24, 1.8);
 }
 
 function updateVFX(dt) {
@@ -487,44 +1136,41 @@ function updateVFX(dt) {
     v.life += dt;
     const t = v.life / v.maxLife;
     if (t >= 1) {
-      scene.remove(v.mesh);
-      v.mesh.geometry.dispose();
-      v.mesh.material.dispose();
+      try { v.mesh.dispose(); } catch (e) {}
+      try { v.mat.dispose(); } catch (e) {}
       vfxList.splice(i, 1);
       continue;
     }
     if (v.type === 'ring') {
-      const s = 1 + t * 3.4;
-      v.mesh.scale.set(s, s, 1);
-      v.mesh.material.opacity = 1 - t;
+      const s = 1 + t * 3.5;
+      v.mesh.scaling.set(s, 1, s);
+      v.mat.alpha = (1 - t) * 0.85;
+    } else if (v.type === 'wave') {
+      const s = 1 + t * 3.8;
+      v.mesh.scaling.set(s, s, 1);
+      v.mat.alpha = (1 - t) * 0.82;
     } else if (v.type === 'flash') {
-      const s = 1 + t * 1.8;
-      v.mesh.scale.set(s, s, s);
-      v.mesh.material.opacity = 1 - t;
-    } else if (v.type === 'particle') {
-      v.mesh.position.x += v.vx * dt;
-      v.mesh.position.y += v.vy * dt;
-      v.mesh.position.z += v.vz * dt;
-      v.mesh.scale.setScalar(1 - t);
-      v.mesh.material.opacity = 1 - t;
+      const s = 1 + t * 1.85;
+      v.mesh.scaling.setAll(s);
+      v.mat.alpha = 1 - t;
     } else if (v.type === 'smoke') {
       v.mesh.position.x += v.vx * dt;
       v.mesh.position.y += v.vy * dt;
-      v.mesh.scale.setScalar(1 + t * 1.2);
-      v.mesh.material.opacity = (1 - t) * 0.7;
+      v.mesh.scaling.setAll(1 + t * 1.25);
+      v.mat.alpha = (1 - t) * 0.65;
     } else if (v.type === 'kobeam') {
-      v.mesh.scale.set(1 - t * 0.7, 1, 1 - t * 0.7);
-      v.mesh.material.opacity = (1 - t) * 0.92;
+      v.mesh.scaling.set(1 - t * 0.72, 1, 1 - t * 0.72);
+      v.mat.alpha = (1 - t) * 0.88;
     } else if (v.type === 'neontrail') {
-      const s = 1.15 - t * 0.85;
-      v.mesh.scale.set(s, s, 1);
-      v.mesh.material.opacity = (1 - t) * 0.9;
+      const s = 1.18 - t * 0.85;
+      v.mesh.scaling.set(s, s, 1);
+      v.mat.alpha = (1 - t) * 0.82;
     }
   }
 }
 
 // -----------------------------------------------------------------------------
-// 4. MATCH LIFECYCLE, FIGHTER SPAWNING & DYNAMIC HUD
+// 7. MATCH LIFECYCLE, FIGHTER SPAWNING & DYNAMIC HUD
 // -----------------------------------------------------------------------------
 function getLocalFighter() {
   const slotIdx = netManager.isOnline() ? netManager.localSlot : 0;
@@ -550,7 +1196,6 @@ function buildDynamicHUD() {
   const multi = activeFighters.length >= 3;
 
   if (mobileSlim) {
-    // Ultra-slim 2-row translucent HUD (~48px tall) centered between virtual controls
     const widthClass = multi ? 'w-20 px-1.5 py-1' : 'w-24 sm:w-28 px-2 py-1';
     activeFighters.forEach((f) => {
       const theme = SLOT_THEMES[f.slotIndex];
@@ -559,7 +1204,7 @@ function buildDynamicHUD() {
         : `${f.slotIndex + 1}P`;
       const card = document.createElement('div');
       card.id = `hud-slot-${f.slotIndex}`;
-      card.className = `relative ${widthClass} rounded-xl bg-slate-950/60 border ${theme.border} shadow-lg backdrop-blur-sm transition-opacity`;
+      card.className = `relative ${widthClass} rounded-xl bg-slate-950/65 border ${theme.border} shadow-lg backdrop-blur-md transition-opacity`;
       card.innerHTML = `
         <div class="flex items-center justify-between gap-1">
           <span class="px-1 py-0.2 rounded ${theme.badgeBg} text-[9px] font-black leading-tight">${shortTag}</span>
@@ -589,8 +1234,7 @@ function buildDynamicHUD() {
       lastStocksCache[f.slotIndex] = -1;
     });
   } else {
-    // Full Desktop HUD
-    const widthClass = multi ? 'w-36 lg:w-44 p-2.5' : 'w-44 lg:w-52 p-3.5';
+    const widthClass = multi ? 'w-38 lg:w-44 p-2.5' : 'w-44 lg:w-52 p-3.5';
     const dmgSizeClass = multi ? 'text-3xl lg:text-4xl' : 'text-4xl lg:text-5xl';
 
     activeFighters.forEach((f) => {
@@ -603,7 +1247,10 @@ function buildDynamicHUD() {
           <span class="px-1.5 py-0.5 rounded-md ${theme.badgeBg} text-[10px] font-black tracking-wider truncate">${f.label}</span>
           <div id="stocks-${f.slotIndex}" class="flex items-center gap-1"></div>
         </div>
-        <div class="text-[10px] font-bold text-slate-300 truncate">${f.charSpec.name}</div>
+        <div class="flex items-center justify-between text-[10px]">
+          <span class="font-bold text-slate-200 truncate">${f.charSpec.name}</span>
+          <span class="cyber-font text-[9px] text-slate-400">${f.charSpec.enName}</span>
+        </div>
         <div class="flex items-baseline justify-end gap-0.5">
           <span id="dmg-${f.slotIndex}" class="smash-font ${dmgSizeClass} font-black text-white drop-shadow-[0_3px_6px_rgba(0,0,0,0.9)]">0</span>
           <span class="smash-font text-base font-bold text-slate-300">%</span>
@@ -611,7 +1258,7 @@ function buildDynamicHUD() {
         <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden mt-1 border border-slate-700/70">
           <div id="shield-${f.slotIndex}" class="h-full ${theme.shieldBar} transition-all duration-75" style="width: 100%"></div>
         </div>
-        <div id="state-${f.slotIndex}" class="text-[10px] ${theme.text} font-semibold truncate mt-0.5 text-right">READY</div>
+        <div id="state-${f.slotIndex}" class="cyber-font text-[9px] ${theme.text} font-bold truncate mt-0.5 text-right">READY</div>
       `;
       container.appendChild(card);
 
@@ -678,6 +1325,7 @@ function updateHUD() {
 }
 
 function startBattleFromLobby() {
+  clearShowcaseFighters();
   clearAllProjectiles();
   netManager.syncGuestProjectiles([]);
   clearFighters();
@@ -697,7 +1345,7 @@ function startBattleFromLobby() {
       label = `${idx + 1}P PLAYER`;
     }
 
-    const fighter = new Fighter(idx, label, slotCfg.charId, spawns[idx]);
+    const fighter = new Fighter(idx, label, slotCfg.charId, spawns[idx], false);
     activeFighters.push(fighter);
 
     if (slotCfg.type === 'cpu' && !netManager.isGuest()) {
@@ -709,17 +1357,17 @@ function startBattleFromLobby() {
   gameState.gameOver = false;
   gameState.winnerText = '';
   gameState.shakeIntensity = 0;
+  gameState.finishZoomTimer = 0;
+  gameState.finishZoomTargetSlot = -1;
 
   buildDynamicHUD();
   updateHUD();
-  gameState.finishZoomTimer = 0;
-  gameState.finishZoomTargetSlot = -1;
   canvas.classList.remove('finish-zoom-active');
   document.getElementById('finish-zoom-overlay').classList.add('hidden');
+  document.getElementById('menu-vignette').classList.add('hidden');
   sfx.setBGMPinch(false);
   sfx.startBGM();
 
-  // Screen visibility
   document.getElementById('title-overlay').classList.add('hidden');
   document.getElementById('lobby-overlay').classList.add('hidden');
   document.getElementById('gameover-overlay').classList.add('hidden');
@@ -730,7 +1378,7 @@ function startBattleFromLobby() {
   if (gameState.mode === 'online') {
     modeBadge.textContent = isCompactHUD()
       ? `ROOM ${netManager.roomCode} (${netManager.localSlot + 1}P)`
-      : `ROOM ${netManager.roomCode} | あなたは ${netManager.localSlot + 1}P`;
+      : `ROOM ${netManager.roomCode} | YOU: ${netManager.localSlot + 1}P`;
   } else {
     modeBadge.textContent = isCompactHUD()
       ? `${activeFighters.length}P LOCAL`
@@ -738,7 +1386,6 @@ function startBattleFromLobby() {
   }
   syncTouchControlsVisibility();
 
-  // Only host (or local) can click "ロビーへ" directly
   const backLobbyBtn = document.getElementById('btn-back-lobby');
   const goLobbyBtn = document.getElementById('btn-gameover-lobby');
   if (netManager.isGuest()) {
@@ -786,11 +1433,8 @@ function updateDangerEdgeIndicators() {
     if (nearTop) dTop = true;
     if (nearBottom) dBottom = true;
 
-    if (inDanger) {
-      f.wasInDanger = true;
-    } else if (f.wasInDanger && f.grounded) {
-      f.wasInDanger = false;
-    }
+    if (inDanger) f.wasInDanger = true;
+    else if (f.wasInDanger && f.grounded) f.wasInDanger = false;
   }
 
   document.getElementById('danger-left').classList.toggle('hidden', !dLeft);
@@ -808,7 +1452,7 @@ function checkBlastZonesAndVictory() {
     if (f.x < bz.left || f.x > bz.right || f.y > bz.top || f.y < bz.bottom) {
       emitSound('ko');
       emitVFX('kobeam', f.x, f.y, f.primaryColor);
-      gameState.shakeIntensity = 0.75;
+      gameState.shakeIntensity = 0.78;
       f.wasInDanger = false;
       f.stocks = Math.max(0, f.stocks - 1);
 
@@ -824,7 +1468,6 @@ function checkBlastZonesAndVictory() {
   updateDangerEdgeIndicators();
 
   const survivors = activeFighters.filter((f) => !f.eliminated);
-  // Accelerate BGM tempo when any survivor is down to their last stock (1)
   const anyLastStock = survivors.some((f) => f.stocks === 1);
   sfx.setBGMPinch(anyLastStock);
 
@@ -845,7 +1488,7 @@ function checkBlastZonesAndVictory() {
 }
 
 // -----------------------------------------------------------------------------
-// 5. LOBBY UI RENDERING & TRANSITIONS
+// 8. SCREEN TRANSITIONS & LIVE 3D LOBBY UI RENDERING
 // -----------------------------------------------------------------------------
 function showScreen(screenName) {
   gameState.screen = screenName;
@@ -853,10 +1496,27 @@ function showScreen(screenName) {
   document.getElementById('lobby-overlay').classList.toggle('hidden', screenName !== 'lobby');
   document.getElementById('battle-topbar').classList.toggle('hidden', screenName !== 'battle');
   document.getElementById('hud-container').classList.toggle('hidden', screenName !== 'battle');
+  document.getElementById('menu-vignette').classList.toggle('hidden', screenName === 'battle');
   document.getElementById('gameover-overlay').classList.add('hidden');
   if (typeof syncTouchControlsVisibility === 'function') {
     syncTouchControlsVisibility();
   }
+  if (screenName === 'title' || screenName === 'lobby') {
+    rebuildShowcaseFighters();
+  }
+}
+
+function renderStatBar(label, value, colorClass) {
+  let pips = '';
+  for (let i = 1; i <= 5; i++) {
+    pips += `<span class="h-1 flex-1 rounded-full ${i <= value ? colorClass : 'bg-slate-800'}"></span>`;
+  }
+  return `
+    <div class="flex items-center gap-1.5">
+      <span class="cyber-font text-[8px] text-slate-400 w-7">${label}</span>
+      <div class="flex-1 flex gap-0.5">${pips}</div>
+    </div>
+  `;
 }
 
 function renderLobbyUI() {
@@ -865,13 +1525,13 @@ function renderLobbyUI() {
   const mySlot = isOnline ? netManager.localSlot : 0;
 
   document.getElementById('lobby-title').textContent = isOnline
-    ? (netManager.isHost() ? 'ONLINE LOBBY (HOST)' : `ONLINE LOBBY (${mySlot + 1}P GUEST)`)
+    ? (netManager.isHost() ? 'ONLINE LOBBY // HOST' : `ONLINE LOBBY // ${mySlot + 1}P GUEST`)
     : 'LOCAL BATTLE LOBBY';
   document.getElementById('lobby-subtitle').textContent = isOnline
     ? (netManager.isHost()
         ? '空き枠にCPUを入れたり、2人以上揃った時点で開始できます'
-        : '自分のキャラクターを選んでホストの開始を待ってください')
-    : '1P〜4Pのキャラクター・CPU設定・ステージを選んで開始してください';
+        : '自分の機体を選んでホストの開始を待ってください')
+    : '1P〜4Pの機体・CPU設定・ステージを選択（背景3Dリアルタイム連動）';
 
   const roomBar = document.getElementById('lobby-room-bar');
   if (isOnline) {
@@ -881,7 +1541,6 @@ function renderLobbyUI() {
     roomBar.classList.add('hidden');
   }
 
-  // Render 4 Slots
   const slotsGrid = document.getElementById('lobby-slots-grid');
   slotsGrid.innerHTML = '';
   let activeCount = 0;
@@ -896,34 +1555,34 @@ function renderLobbyUI() {
     const canToggleSlotType = canEditRoom && idx > 0 && !(isOnline && slot.type === 'human');
 
     const card = document.createElement('div');
-    card.className = `rounded-2xl p-3 border-2 transition ${
+    card.className = `rounded-2xl p-2.5 border transition ${
       isActive
-        ? `bg-gradient-to-b ${theme.cardGrad} ${theme.border}`
-        : 'bg-slate-900/50 border-slate-800/90 opacity-75'
+        ? `bg-gradient-to-b ${theme.cardGrad} ${theme.border} shadow-lg`
+        : 'bg-slate-950/45 border-slate-800/80 opacity-75'
     }`;
 
     let statusPill = '';
     if (slot.type === 'human') {
       statusPill = isMySlot
-        ? '<span class="px-2 py-0.5 rounded bg-white/15 text-[10px] font-black text-white">YOU</span>'
-        : '<span class="px-2 py-0.5 rounded bg-emerald-500/25 text-[10px] font-black text-emerald-300">ONLINE</span>';
+        ? '<span class="px-1.5 py-0.5 rounded bg-white/15 text-[9px] font-black text-white">YOU</span>'
+        : '<span class="px-1.5 py-0.5 rounded bg-emerald-500/25 text-[9px] font-black text-emerald-300">ONLINE</span>';
     } else if (slot.type === 'cpu') {
-      statusPill = '<span class="px-2 py-0.5 rounded bg-amber-500/25 text-[10px] font-black text-amber-300">CPU</span>';
+      statusPill = '<span class="px-1.5 py-0.5 rounded bg-amber-500/25 text-[9px] font-black text-amber-300">CPU</span>';
     } else {
       statusPill = isOnline
-        ? '<span class="px-2 py-0.5 rounded bg-slate-800 text-[10px] font-bold text-slate-400">募集中 / OFF</span>'
-        : '<span class="px-2 py-0.5 rounded bg-slate-800 text-[10px] font-bold text-slate-400">OFF</span>';
+        ? '<span class="px-1.5 py-0.5 rounded bg-slate-800 text-[9px] font-bold text-slate-400">待機 / OFF</span>'
+        : '<span class="px-1.5 py-0.5 rounded bg-slate-800 text-[9px] font-bold text-slate-400">OFF</span>';
     }
 
     const charButtonsHtml = CHARACTER_LIST.map((ch) => {
       const selected = slot.charId === ch.id;
       const cls = selected
-        ? 'bg-white text-slate-950 font-black shadow'
+        ? 'bg-white text-slate-950 font-black shadow-md'
         : 'bg-slate-900/85 text-slate-300 hover:bg-slate-800 border border-slate-700/70';
       return `<button data-action="char" data-slot="${idx}" data-char="${ch.id}" ${canPickChar ? '' : 'disabled'}
-        class="px-2 py-1.5 rounded-lg text-[11px] text-left transition ${cls} disabled:opacity-55 disabled:cursor-default">
-        <div class="leading-tight">${ch.name}</div>
-        <div class="text-[9px] opacity-75">${ch.role}</div>
+        class="px-1.5 py-1 rounded-lg text-[10px] text-left transition ${cls} disabled:opacity-55 disabled:cursor-default">
+        <div class="leading-tight truncate">${ch.name}</div>
+        <div class="cyber-font text-[8px] opacity-70 truncate">${ch.enName}</div>
       </button>`;
     }).join('');
 
@@ -932,32 +1591,38 @@ function renderLobbyUI() {
     let slotTypeControls = '';
     if (canToggleSlotType) {
       const btnStyle = (active) => active
-        ? 'bg-amber-500 text-slate-950 font-black'
-        : 'bg-slate-800 text-slate-300 hover:bg-slate-700 font-bold';
+        ? 'bg-amber-400 text-slate-950 font-black'
+        : 'bg-slate-800/90 text-slate-300 hover:bg-slate-700 font-bold';
       slotTypeControls = `
-        <div class="grid grid-cols-4 gap-1 mt-2 pt-2 border-t border-slate-700/60">
-          <button data-action="slottype" data-slot="${idx}" data-val="off" class="py-1 rounded text-[10px] ${slot.type === 'off' ? 'bg-slate-600 text-white font-black' : 'bg-slate-800 text-slate-400 hover:bg-slate-700'}">なし</button>
-          <button data-action="slottype" data-slot="${idx}" data-val="WEAK" class="py-1 rounded text-[10px] ${btnStyle(slot.type === 'cpu' && slot.cpuDiff === 'WEAK')}">CPU弱</button>
-          <button data-action="slottype" data-slot="${idx}" data-val="NORMAL" class="py-1 rounded text-[10px] ${btnStyle(slot.type === 'cpu' && slot.cpuDiff === 'NORMAL')}">CPU中</button>
-          <button data-action="slottype" data-slot="${idx}" data-val="STRONG" class="py-1 rounded text-[10px] ${btnStyle(slot.type === 'cpu' && slot.cpuDiff === 'STRONG')}">CPU強</button>
+        <div class="grid grid-cols-4 gap-1 mt-2 pt-1.5 border-t border-slate-700/50">
+          <button data-action="slottype" data-slot="${idx}" data-val="off" class="py-0.5 rounded text-[9px] ${slot.type === 'off' ? 'bg-slate-600 text-white font-black' : 'bg-slate-800/90 text-slate-400 hover:bg-slate-700'}">なし</button>
+          <button data-action="slottype" data-slot="${idx}" data-val="WEAK" class="py-0.5 rounded text-[9px] ${btnStyle(slot.type === 'cpu' && slot.cpuDiff === 'WEAK')}">CPU弱</button>
+          <button data-action="slottype" data-slot="${idx}" data-val="NORMAL" class="py-0.5 rounded text-[9px] ${btnStyle(slot.type === 'cpu' && slot.cpuDiff === 'NORMAL')}">CPU中</button>
+          <button data-action="slottype" data-slot="${idx}" data-val="STRONG" class="py-0.5 rounded text-[9px] ${btnStyle(slot.type === 'cpu' && slot.cpuDiff === 'STRONG')}">CPU強</button>
         </div>
       `;
     }
 
     card.innerHTML = `
-      <div class="flex items-center justify-between mb-2">
-        <span class="px-2 py-0.5 rounded-md ${theme.badgeBg} text-xs font-black">${theme.tag}</span>
+      <div class="flex items-center justify-between mb-1.5">
+        <div class="flex items-center gap-1.5">
+          <span class="px-1.5 py-0.5 rounded-md ${theme.badgeBg} text-[10px] font-black">${theme.tag}</span>
+          ${isActive ? `<span class="text-[10px] font-bold text-slate-200 truncate">${curChar.role}</span>` : ''}
+        </div>
         ${statusPill}
       </div>
       ${isActive ? `
-        <div class="grid grid-cols-2 gap-1.5 mb-2">${charButtonsHtml}</div>
-        <div class="text-[10px] text-slate-300/90 bg-slate-950/55 rounded-lg p-1.5 leading-snug">
-          <span class="font-bold text-white">${curChar.name}</span>：${curChar.desc}
+        <div class="grid grid-cols-2 gap-1 mb-1.5">${charButtonsHtml}</div>
+        <div class="hidden sm:grid grid-cols-2 gap-x-2 gap-y-0.5 bg-slate-950/60 rounded-lg px-2 py-1">
+          ${renderStatBar('SPD', curChar.stats.speed, 'bg-cyan-400')}
+          ${renderStatBar('PWR', curChar.stats.power, 'bg-rose-400')}
+          ${renderStatBar('WGT', curChar.stats.weight, 'bg-amber-400')}
+          ${renderStatBar('AIR', curChar.stats.air, 'bg-emerald-400')}
         </div>
       ` : `
-        <div class="h-28 flex flex-col items-center justify-center text-center text-slate-500 text-xs px-2">
-          <div>${isOnline ? '別端末の参加を待機中...' : '未参加スロット'}</div>
-          ${canToggleSlotType ? '<div class="text-[10px] mt-1 text-slate-400">下のボタンでCPUを追加可能</div>' : ''}
+        <div class="h-20 sm:h-24 flex flex-col items-center justify-center text-center text-slate-500 text-[11px] px-1">
+          <div>${isOnline ? '参加待機中...' : '未参加スロット'}</div>
+          ${canToggleSlotType ? '<div class="text-[9px] mt-0.5 text-slate-400">下でCPUを追加可</div>' : ''}
         </div>
       `}
       ${slotTypeControls}
@@ -967,7 +1632,6 @@ function renderLobbyUI() {
 
   document.getElementById('lobby-player-count').textContent = `参加: ${activeCount}体`;
 
-  // Render Stages
   const stagesGrid = document.getElementById('lobby-stages-grid');
   stagesGrid.innerHTML = '';
   STAGE_LIST.forEach((st) => {
@@ -976,22 +1640,22 @@ function renderLobbyUI() {
     btn.dataset.action = 'stage';
     btn.dataset.stage = st.id;
     btn.disabled = !canEditRoom;
-    btn.className = `text-left p-3 rounded-2xl border-2 transition ${
+    btn.className = `text-left p-2 sm:p-2.5 rounded-xl border transition ${
       selected
-        ? 'bg-cyan-950/75 border-cyan-400 shadow-[0_0_15px_rgba(34,211,238,0.3)]'
-        : 'bg-slate-900/80 border-slate-800 hover:border-slate-600'
+        ? `bg-slate-900/90 ${st.badgeColor} shadow-[0_0_16px_rgba(56,189,248,0.28)]`
+        : 'bg-slate-950/65 border-slate-800 hover:border-slate-600'
     } disabled:cursor-default`;
     btn.innerHTML = `
-      <div class="flex items-center justify-between mb-1">
-        <span class="text-xs sm:text-sm font-black ${selected ? 'text-cyan-300' : 'text-white'}">${st.name}</span>
-        ${selected ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-cyan-500 text-slate-950 font-black">選択中</span>' : ''}
+      <div class="flex items-center justify-between gap-1">
+        <span class="text-xs font-black ${selected ? 'text-white' : 'text-slate-200'} truncate">${st.name}</span>
+        ${selected ? '<span class="text-[8px] px-1.5 py-0.5 rounded bg-cyan-400 text-slate-950 font-black shrink-0">ON</span>' : ''}
       </div>
-      <div class="text-[11px] text-slate-400 leading-snug">${st.desc}</div>
+      <div class="cyber-font text-[8px] sm:text-[9px] text-slate-400 truncate mt-0.5">${st.subName}</div>
+      <div class="hidden sm:block text-[10px] text-slate-400 leading-tight mt-1 line-clamp-1">${st.desc}</div>
     `;
     stagesGrid.appendChild(btn);
   });
 
-  // Start Button & Footer State
   const startBtn = document.getElementById('btn-lobby-start');
   const footerNote = document.getElementById('lobby-footer-note');
   const humanCount = lobbyState.slots.filter((s) => s.type === 'human').length;
@@ -999,7 +1663,7 @@ function renderLobbyUI() {
   if (!canEditRoom) {
     startBtn.disabled = true;
     startBtn.textContent = 'ホストの開始待ち...';
-    footerNote.textContent = `現在 ${activeCount}体（人間 ${humanCount}人）がエントリー中。ホストが開始を押すとバトルが始まります。`;
+    footerNote.textContent = `現在 ${activeCount}体（人間 ${humanCount}人）。ホストが開始すると出撃します。`;
   } else if (activeCount < 2) {
     startBtn.disabled = true;
     startBtn.textContent = 'あと1体以上必要です';
@@ -1008,18 +1672,18 @@ function renderLobbyUI() {
       : '2P〜4PのいずれかにCPUを追加してください。';
   } else {
     startBtn.disabled = false;
-    startBtn.textContent = `${activeCount}人で対戦開始！`;
+    startBtn.textContent = `${activeCount}人でバトル開始！`;
     footerNote.textContent = isOnline
-      ? `現在 人間 ${humanCount}人 / 合計 ${activeCount}体。このまま開始すると新規募集は締め切られます。`
-      : `${activeCount}体乱闘でスタートします（ステージ: ${STAGES[lobbyState.stageId].name}）。`;
+      ? `人間 ${humanCount}人 / 合計 ${activeCount}体。開始で新規募集を締切。`
+      : `${activeCount}体乱闘 · STAGE: ${STAGES[lobbyState.stageId].subName}`;
   }
 }
 
-// Delegated click handler inside Lobby
 document.getElementById('lobby-overlay').addEventListener('click', (e) => {
   const btn = e.target.closest('button[data-action]');
   if (!btn || btn.disabled) return;
   sfx.init();
+  sfx.uiClick();
 
   const action = btn.dataset.action;
   if (action === 'char') {
@@ -1032,6 +1696,7 @@ document.getElementById('lobby-overlay').addEventListener('click', (e) => {
       netManager.broadcastLobbyState();
     }
     renderLobbyUI();
+    rebuildShowcaseFighters();
   } else if (action === 'slottype') {
     const slotIdx = Number(btn.dataset.slot);
     const val = btn.dataset.val;
@@ -1043,16 +1708,62 @@ document.getElementById('lobby-overlay').addEventListener('click', (e) => {
     }
     if (netManager.isHost()) netManager.broadcastLobbyState();
     renderLobbyUI();
+    rebuildShowcaseFighters();
   } else if (action === 'stage') {
     lobbyState.stageId = btn.dataset.stage;
     buildStage(lobbyState.stageId);
     if (netManager.isHost()) netManager.broadcastLobbyState();
     renderLobbyUI();
+    rebuildShowcaseFighters();
   }
 });
 
 // -----------------------------------------------------------------------------
-// 6. INPUT HANDLING (KEYBOARD, DOUBLE-TAP, GAMEPAD API, VIRTUAL PAD)
+// 9. BABYLON.JS INSPECTOR ON-DEMAND LOADER (BUTTON & F9 SHORTCUT)
+// -----------------------------------------------------------------------------
+let inspectorLoading = false;
+
+function toggleBabylonInspector() {
+  if (scene.debugLayer.isVisible()) {
+    scene.debugLayer.hide();
+    return;
+  }
+  const showIt = () => {
+    try {
+      scene.debugLayer.show({ overlay: true, embedMode: false });
+    } catch (e) {
+      console.warn('Inspector could not open:', e);
+    }
+  };
+  if (window.BABYLON && window.BABYLON.Inspector) {
+    showIt();
+    return;
+  }
+  if (inspectorLoading) return;
+  inspectorLoading = true;
+  const script = document.createElement('script');
+  script.src = 'https://cdn.babylonjs.com/inspector/babylon.inspector.bundle.js';
+  script.onload = () => {
+    inspectorLoading = false;
+    showIt();
+  };
+  script.onerror = () => {
+    inspectorLoading = false;
+  };
+  document.head.appendChild(script);
+}
+
+const btnInspector = document.getElementById('btn-inspector');
+if (btnInspector) {
+  btnInspector.addEventListener('click', () => {
+    sfx.init();
+    sfx.uiClick();
+    toggleBabylonInspector();
+  });
+}
+
+// -----------------------------------------------------------------------------
+// 10. INPUT HANDLING (KEYBOARD, DOUBLE-TAP, GAMEPAD API, VIRTUAL PAD)
 // -----------------------------------------------------------------------------
 const tapTracker = {
   lastDir: null,
@@ -1081,6 +1792,11 @@ function registerDirectionTap(dir) {
 
 const keysDown = {};
 window.addEventListener('keydown', (e) => {
+  if (e.code === 'F9') {
+    e.preventDefault();
+    toggleBabylonInspector();
+    return;
+  }
   if (document.activeElement && document.activeElement.tagName === 'INPUT') return;
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
     e.preventDefault();
@@ -1193,20 +1909,12 @@ function syncPlayerHeldInputs(padHeld = null) {
   localF.input.shield = !!(keysDown['Space'] || virtualHeld.shield || (padHeld && padHeld.shield));
 }
 
-// -----------------------------------------------------------------------------
-// VIRTUAL ANALOG STICK (LEFT) + FLICK SMASH & UP-B RECOVERY (RIGHT)
-// -----------------------------------------------------------------------------
+// Virtual Analog Stick + Touch Action Buttons
 const vstickZone = document.getElementById('vstick-zone');
 const vstickKnob = document.getElementById('vstick-knob');
 const stickState = {
-  touchId: null,
-  originX: 0,
-  originY: 0,
-  normY: 0,
-  startTime: 0,
-  jumpTriggered: false,
-  downTriggered: false,
-  dashTriggered: false
+  touchId: null, originX: 0, originY: 0, normY: 0,
+  startTime: 0, jumpTriggered: false, downTriggered: false, dashTriggered: false
 };
 
 function updateVirtualStick(clientX, clientY) {
@@ -1226,7 +1934,6 @@ function updateVirtualStick(clientX, clientY) {
   stickState.normY = normY;
   const elapsed = performance.now() - stickState.startTime;
 
-  // Horizontal walk / dash
   if (Math.abs(normX) > 0.22) {
     virtualHeld.left = normX < 0;
     virtualHeld.right = normX > 0;
@@ -1246,7 +1953,6 @@ function updateVirtualStick(clientX, clientY) {
     if (localF) localF.isDashing = false;
   }
 
-  // Upward flick or strong upward tilt -> Jump
   virtualHeld.up = normY < -0.45;
   if (!stickState.jumpTriggered && ((rawDy < -30 && elapsed < 190) || normY < -0.74)) {
     stickState.jumpTriggered = true;
@@ -1255,7 +1961,6 @@ function updateVirtualStick(clientX, clientY) {
     stickState.jumpTriggered = false;
   }
 
-  // Downward tilt / flick -> Crouch / Fast-fall / Pass-through drop
   virtualHeld.down = normY > 0.45;
   if (!stickState.downTriggered && normY > 0.58) {
     stickState.downTriggered = true;
@@ -1321,7 +2026,6 @@ const endStickTouch = (ev) => {
 vstickZone.addEventListener('touchend', endStickTouch, { passive: false });
 vstickZone.addEventListener('touchcancel', endStickTouch, { passive: false });
 
-// Mouse fallback for desktop testing of virtual stick
 let mouseStickDown = false;
 vstickZone.addEventListener('mousedown', (ev) => {
   ev.preventDefault();
@@ -1342,7 +2046,6 @@ window.addEventListener('mouseup', () => {
   }
 });
 
-// Right-side Action Buttons: Z (弱), S (強スマッシュ), X (特), Guard, Grab
 function bindSimpleActionBtn(el, onPress, onRelease = null) {
   let activeTouchId = null;
   el.addEventListener('touchstart', (ev) => {
@@ -1391,17 +2094,11 @@ bindSimpleActionBtn(document.getElementById('vbtn-smash'), () => {
   const localF = getLocalFighter();
   if (!localF) return;
   let dir = null;
-  if (virtualHeld.up || keysDown['ArrowUp'] || keysDown['KeyW']) {
-    dir = 'up';
-  } else if (virtualHeld.down || keysDown['ArrowDown'] || keysDown['KeyS']) {
-    dir = 'down';
-  } else if (virtualHeld.left || keysDown['ArrowLeft'] || keysDown['KeyA']) {
-    dir = 'left';
-  } else if (virtualHeld.right || keysDown['ArrowRight'] || keysDown['KeyD']) {
-    dir = 'right';
-  } else {
-    dir = localF.facing === -1 ? 'left' : 'right';
-  }
+  if (virtualHeld.up || keysDown['ArrowUp'] || keysDown['KeyW']) dir = 'up';
+  else if (virtualHeld.down || keysDown['ArrowDown'] || keysDown['KeyS']) dir = 'down';
+  else if (virtualHeld.left || keysDown['ArrowLeft'] || keysDown['KeyA']) dir = 'left';
+  else if (virtualHeld.right || keysDown['ArrowRight'] || keysDown['KeyD']) dir = 'right';
+  else dir = localF.facing === -1 ? 'left' : 'right';
   localF.input.smashDir = dir;
   localF.input.attackPressed = true;
 });
@@ -1409,7 +2106,6 @@ bindSimpleActionBtn(document.getElementById('vbtn-smash'), () => {
 bindSimpleActionBtn(document.getElementById('vbtn-special'), () => {
   const localF = getLocalFighter();
   if (!localF) return;
-  // Slightly looser upward threshold (-0.30) so Up-B recovery triggers reliably without needing full jump tilt
   if (virtualHeld.up || stickState.normY < -0.30) {
     localF.input.up = true;
   }
@@ -1423,14 +2119,8 @@ bindSimpleActionBtn(document.getElementById('vbtn-grab'), () => {
 
 bindSimpleActionBtn(
   document.getElementById('vbtn-shield'),
-  () => {
-    virtualHeld.shield = true;
-    syncPlayerHeldInputs();
-  },
-  () => {
-    virtualHeld.shield = false;
-    syncPlayerHeldInputs();
-  }
+  () => { virtualHeld.shield = true; syncPlayerHeldInputs(); },
+  () => { virtualHeld.shield = false; syncPlayerHeldInputs(); }
 );
 
 document.getElementById('btn-dismiss-portrait').addEventListener('click', () => {
@@ -1438,7 +2128,7 @@ document.getElementById('btn-dismiss-portrait').addEventListener('click', () => 
 });
 
 // -----------------------------------------------------------------------------
-// 7. TITLE, NAVIGATION & WEBRTC CALLBACK WIRING
+// 11. TITLE, NAVIGATION & WEBRTC CALLBACK WIRING
 // -----------------------------------------------------------------------------
 const tabLocalBtn = document.getElementById('tab-local');
 const tabOnlineBtn = document.getElementById('tab-online');
@@ -1456,21 +2146,42 @@ function generateRandomRoomCode() {
 
 function switchTitleTab(mode) {
   if (mode === 'local') {
-    tabLocalBtn.classList.add('bg-cyan-600', 'text-white', 'shadow');
+    tabLocalBtn.classList.add('bg-gradient-to-r', 'from-cyan-600', 'to-blue-600', 'text-white', 'shadow-lg');
     tabLocalBtn.classList.remove('text-slate-400');
-    tabOnlineBtn.classList.remove('bg-emerald-600', 'text-white', 'shadow');
+    tabOnlineBtn.classList.remove('bg-gradient-to-r', 'from-emerald-600', 'to-teal-600', 'text-white', 'shadow-lg');
     tabOnlineBtn.classList.add('text-slate-400');
     panelLocal.classList.remove('hidden');
     panelOnline.classList.add('hidden');
   } else {
-    tabOnlineBtn.classList.add('bg-emerald-600', 'text-white', 'shadow');
+    tabOnlineBtn.classList.add('bg-gradient-to-r', 'from-emerald-600', 'to-teal-600', 'text-white', 'shadow-lg');
     tabOnlineBtn.classList.remove('text-slate-400');
-    tabLocalBtn.classList.remove('bg-cyan-600', 'text-white', 'shadow');
+    tabLocalBtn.classList.remove('bg-gradient-to-r', 'from-cyan-600', 'to-blue-600', 'text-white', 'shadow-lg');
     tabLocalBtn.classList.add('text-slate-400');
     panelOnline.classList.remove('hidden');
     panelLocal.classList.add('hidden');
   }
 }
+
+document.querySelectorAll('.title-stage-pill').forEach((pill) => {
+  pill.addEventListener('click', () => {
+    sfx.init();
+    sfx.uiClick();
+    const stId = pill.dataset.titleStage;
+    if (!STAGES[stId]) return;
+    lobbyState.stageId = stId;
+    buildStage(stId);
+    rebuildShowcaseFighters();
+    document.querySelectorAll('.title-stage-pill').forEach((p) => {
+      const active = p.dataset.titleStage === stId;
+      p.classList.toggle('bg-cyan-500/25', active);
+      p.classList.toggle('border-cyan-400/70', active);
+      p.classList.toggle('text-cyan-200', active);
+      p.classList.toggle('bg-slate-900/70', !active);
+      p.classList.toggle('border-slate-700', !active);
+      p.classList.toggle('text-slate-300', !active);
+    });
+  });
+});
 
 function resetOnlineEntryUI() {
   entryStatusBox.classList.add('hidden');
@@ -1484,13 +2195,16 @@ function copyInviteLink(buttonEl) {
     ? netManager.roomCode
     : inputRoomCode.value.padStart(4, '0');
   const inviteUrl = `${window.location.origin}${window.location.pathname}?room=${code}`;
-  const temp = document.createElement('input');
-  temp.value = inviteUrl;
-  document.body.appendChild(temp);
-  temp.select();
-  document.execCommand('copy');
-  document.body.removeChild(temp);
-
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(inviteUrl).catch(() => {});
+  } else {
+    const temp = document.createElement('input');
+    temp.value = inviteUrl;
+    document.body.appendChild(temp);
+    temp.select();
+    document.execCommand('copy');
+    document.body.removeChild(temp);
+  }
   const orig = buttonEl.textContent;
   buttonEl.textContent = '✅ コピー完了!';
   setTimeout(() => { buttonEl.textContent = orig; }, 1600);
@@ -1525,10 +2239,10 @@ function returnToLobby() {
   renderLobbyUI();
 }
 
-// Wire StarWebRTCManager callbacks
 netManager.onLobbyUpdated = () => {
   buildStage(lobbyState.stageId);
   renderLobbyUI();
+  if (gameState.screen === 'lobby') rebuildShowcaseFighters();
 };
 netManager.onStartMatch = () => {
   startBattleFromLobby();
@@ -1551,7 +2265,6 @@ netManager.onDisconnectNotice = (msg, fatal) => {
   }
 };
 
-// Check ?room=XXXX URL parameter on load
 const urlParams = new URLSearchParams(window.location.search);
 const queryRoom = (urlParams.get('room') || '').replace(/\D/g, '').slice(0, 4);
 if (queryRoom.length === 4) {
@@ -1567,31 +2280,36 @@ inputRoomCode.addEventListener('input', () => {
 
 document.getElementById('btn-random-room').addEventListener('click', () => {
   sfx.init();
+  sfx.uiClick();
   inputRoomCode.value = generateRandomRoomCode();
 });
 document.getElementById('btn-copy-invite-title').addEventListener('click', (e) => {
   sfx.init();
+  sfx.uiClick();
   copyInviteLink(e.currentTarget);
 });
 document.getElementById('btn-copy-invite-lobby').addEventListener('click', (e) => {
   sfx.init();
+  sfx.uiClick();
   copyInviteLink(e.currentTarget);
 });
 
 tabLocalBtn.addEventListener('click', () => {
   sfx.init();
+  sfx.uiClick();
   netManager.cleanup();
   resetOnlineEntryUI();
   switchTitleTab('local');
 });
 tabOnlineBtn.addEventListener('click', () => {
   sfx.init();
+  sfx.uiClick();
   switchTitleTab('online');
 });
 
-// Enter Local Lobby
 document.getElementById('btn-go-local-lobby').addEventListener('click', () => {
   sfx.init();
+  sfx.uiConfirm();
   netManager.cleanup();
   gameState.mode = 'local';
   lobbyState.slots = [
@@ -1604,9 +2322,9 @@ document.getElementById('btn-go-local-lobby').addEventListener('click', () => {
   renderLobbyUI();
 });
 
-// Enter Online Star-WebRTC Lobby
 btnOnlineEntry.addEventListener('click', () => {
   sfx.init();
+  sfx.uiConfirm();
   const code = inputRoomCode.value.replace(/\D/g, '');
   if (code.length !== 4) {
     entryStatusBox.classList.remove('hidden');
@@ -1628,6 +2346,7 @@ btnOnlineEntry.addEventListener('click', () => {
       showScreen('lobby');
       buildStage(lobbyState.stageId);
       renderLobbyUI();
+      rebuildShowcaseFighters();
     },
     (errMsg) => {
       entryStatusText.textContent = errMsg;
@@ -1639,27 +2358,29 @@ btnOnlineEntry.addEventListener('click', () => {
 
 btnOnlineCancel.addEventListener('click', () => {
   sfx.init();
+  sfx.uiClick();
   netManager.cleanup();
   resetOnlineEntryUI();
 });
 
-// Lobby buttons
 document.getElementById('btn-lobby-back').addEventListener('click', () => {
   sfx.init();
+  sfx.uiClick();
   returnToTitle();
 });
 
 document.getElementById('btn-lobby-start').addEventListener('click', () => {
   sfx.init();
+  sfx.uiConfirm();
   if (gameState.mode === 'online' && netManager.isHost()) {
     netManager.broadcastStartMatch();
   }
   startBattleFromLobby();
 });
 
-// Battle & GameOver buttons
 document.getElementById('btn-rematch').addEventListener('click', () => {
   sfx.init();
+  sfx.uiConfirm();
   if (netManager.isGuest()) {
     netManager.sendGuestRematchRequest();
   } else {
@@ -1669,6 +2390,7 @@ document.getElementById('btn-rematch').addEventListener('click', () => {
 });
 document.getElementById('btn-reset').addEventListener('click', () => {
   sfx.init();
+  sfx.uiClick();
   if (netManager.isGuest()) {
     netManager.sendGuestRematchRequest();
   } else {
@@ -1676,11 +2398,11 @@ document.getElementById('btn-reset').addEventListener('click', () => {
     if (netManager.isHost()) netManager.broadcastRematch();
   }
 });
-document.getElementById('btn-back-lobby').addEventListener('click', () => { sfx.init(); returnToLobby(); });
-document.getElementById('btn-gameover-lobby').addEventListener('click', () => { sfx.init(); returnToLobby(); });
-document.getElementById('btn-title').addEventListener('click', () => { sfx.init(); returnToTitle(); });
-document.getElementById('btn-gameover-title').addEventListener('click', () => { sfx.init(); returnToTitle(); });
-document.getElementById('btn-disconnect-title').addEventListener('click', () => { sfx.init(); returnToTitle(); });
+document.getElementById('btn-back-lobby').addEventListener('click', () => { sfx.init(); sfx.uiClick(); returnToLobby(); });
+document.getElementById('btn-gameover-lobby').addEventListener('click', () => { sfx.init(); sfx.uiClick(); returnToLobby(); });
+document.getElementById('btn-title').addEventListener('click', () => { sfx.init(); sfx.uiClick(); returnToTitle(); });
+document.getElementById('btn-gameover-title').addEventListener('click', () => { sfx.init(); sfx.uiClick(); returnToTitle(); });
+document.getElementById('btn-disconnect-title').addEventListener('click', () => { sfx.init(); sfx.uiClick(); returnToTitle(); });
 
 const btnSound = document.getElementById('btn-sound');
 btnSound.addEventListener('click', () => {
@@ -1705,49 +2427,69 @@ btnControlsToggle.addEventListener('click', () => {
 });
 
 // -----------------------------------------------------------------------------
-// 8. DYNAMIC MULTI-FIGHTER CAMERA & MAIN ANIMATION LOOP
+// 12. CINEMATIC TITLE/LOBBY & DYNAMIC BATTLE CAMERA + MAIN RENDER LOOP
 // -----------------------------------------------------------------------------
-const camTarget = new THREE.Vector3(0, 2.2, 0);
-const camPos = new THREE.Vector3(0, 4.5, 22);
+const camTarget = new BABYLON.Vector3(0, 1.5, 0);
+const camPos = new BABYLON.Vector3(0, 4.0, 18);
+let menuClock = 0;
 
 function updateCamera(dt) {
-  const living = activeFighters.filter((f) => !f.eliminated);
   let desiredX = 0;
-  let desiredTargetY = 2.2;
-  let desiredZ = 22.0;
+  let desiredCamY = 3.8;
+  let desiredTargetX = 0;
+  let desiredTargetY = 2.0;
+  let desiredZ = 21.5;
 
-  const zoomTarget = gameState.finishZoomTimer > 0
-    ? activeFighters.find((f) => f.slotIndex === gameState.finishZoomTargetSlot && !f.eliminated)
-    : null;
+  if (gameState.screen === 'title') {
+    const orbit = Math.sin(menuClock * 0.28) * 0.34;
+    const dist = 14.5;
+    desiredX = Math.sin(orbit) * dist + 1.1;
+    desiredZ = Math.cos(orbit) * dist;
+    desiredCamY = 2.4 + Math.sin(menuClock * 0.45) * 0.35;
+    desiredTargetX = 0.7;
+    desiredTargetY = 0.85;
+  } else if (gameState.screen === 'lobby') {
+    desiredX = Math.sin(menuClock * 0.35) * 1.4;
+    desiredZ = isCompactHUD() ? 15.2 : 13.8;
+    desiredCamY = 1.65;
+    desiredTargetX = 0;
+    desiredTargetY = isCompactHUD() ? -0.95 : -0.75;
+  } else {
+    const living = activeFighters.filter((f) => !f.eliminated);
+    const zoomTarget = gameState.finishZoomTimer > 0
+      ? activeFighters.find((f) => f.slotIndex === gameState.finishZoomTargetSlot && !f.eliminated)
+      : null;
 
-  if (zoomTarget) {
-    desiredX = Math.max(-18, Math.min(18, zoomTarget.x));
-    desiredTargetY = Math.max(-9, Math.min(15, zoomTarget.y + 0.8));
-    desiredZ = 10.8;
-  } else if (living.length > 0) {
-    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-    for (const f of living) {
-      const cx = Math.max(-16, Math.min(16, f.x));
-      const cy = Math.max(-6, Math.min(13, f.y + 0.9));
-      if (cx < minX) minX = cx;
-      if (cx > maxX) maxX = cx;
-      if (cy < minY) minY = cy;
-      if (cy > maxY) maxY = cy;
+    if (zoomTarget) {
+      desiredX = Math.max(-18, Math.min(18, zoomTarget.x));
+      desiredTargetX = desiredX;
+      desiredTargetY = Math.max(-9, Math.min(15, zoomTarget.y + 0.8));
+      desiredZ = 10.6;
+    } else if (living.length > 0) {
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (const f of living) {
+        const cx = Math.max(-16, Math.min(16, f.x));
+        const cy = Math.max(-6, Math.min(13, f.y + 0.9));
+        if (cx < minX) minX = cx;
+        if (cx > maxX) maxX = cx;
+        if (cy < minY) minY = cy;
+        if (cy > maxY) maxY = cy;
+      }
+      const mobileLift = (showTouchControls || isCompactHUD()) ? -0.75 : 0.0;
+      const mobileZoomPad = (showTouchControls || isCompactHUD()) ? 1.4 : 0.0;
+      desiredX = (minX + maxX) * 0.5;
+      desiredTargetX = desiredX;
+      desiredTargetY = (minY + maxY) * 0.5 + 0.6 + mobileLift;
+      const spreadX = maxX - minX;
+      const spreadY = maxY - minY;
+      const dist = Math.max(spreadX * 0.88, spreadY * 1.3);
+      desiredZ = Math.max(15.5, Math.min(33.5, 14.0 + dist * 0.95 + mobileZoomPad));
     }
-    const mobileLift = (showTouchControls || isCompactHUD()) ? -0.75 : 0.0;
-    const mobileZoomPad = (showTouchControls || isCompactHUD()) ? 1.4 : 0.0;
-    desiredX = (minX + maxX) * 0.5;
-    desiredTargetY = (minY + maxY) * 0.5 + 0.6 + mobileLift;
-    const spreadX = maxX - minX;
-    const spreadY = maxY - minY;
-    const dist = Math.max(spreadX * 0.88, spreadY * 1.3);
-    desiredZ = Math.max(15.5, Math.min(33.5, 14.0 + dist * 0.95 + mobileZoomPad));
+    desiredCamY = desiredTargetY + 1.7;
   }
 
-  const desiredCamY = desiredTargetY + 1.7;
-  const smooth = Math.min(1, dt * 6.5);
-
-  camTarget.x += (desiredX - camTarget.x) * smooth;
+  const smooth = Math.min(1, dt * (gameState.screen === 'battle' ? 6.5 : 3.2));
+  camTarget.x += (desiredTargetX - camTarget.x) * smooth;
   camTarget.y += (desiredTargetY - camTarget.y) * smooth;
   camPos.x += (desiredX - camPos.x) * smooth;
   camPos.y += (desiredCamY - camPos.y) * smooth;
@@ -1764,13 +2506,11 @@ function updateCamera(dt) {
   }
 
   camera.position.set(camPos.x + shakeX, camPos.y + shakeY, camPos.z);
-  camera.lookAt(camTarget.x + shakeX * 0.5, camTarget.y + shakeY * 0.5, 0);
+  camera.setTarget(new BABYLON.Vector3(camTarget.x + shakeX * 0.5, camTarget.y + shakeY * 0.5, 0));
 }
 
 window.addEventListener('resize', () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
-  camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  engine.resize();
   if (gameState.screen === 'battle' && lastHudCompactMode !== isCompactHUD()) {
     buildDynamicHUD();
     updateHUD();
@@ -1779,13 +2519,13 @@ window.addEventListener('resize', () => {
 
 let lastTime = performance.now();
 
-function animate(now) {
-  requestAnimationFrame(animate);
+engine.runRenderLoop(() => {
+  const now = performance.now();
   const rawDt = (now - lastTime) / 1000;
   lastTime = now;
   const realDt = Math.min(rawDt, 0.05);
+  menuClock += realDt;
 
-  // Finish Zoom dramatic slow-motion dilation
   let simDt = realDt;
   if (gameState.finishZoomTimer > 0) {
     gameState.finishZoomTimer = Math.max(0, gameState.finishZoomTimer - realDt);
@@ -1796,9 +2536,29 @@ function animate(now) {
     }
   }
 
-  bgRing.rotation.z += simDt * 0.15;
+  if (renderPipeline && renderPipeline.chromaticAberration) {
+    if (gameState.chromaticPulse > 0.15) {
+      renderPipeline.chromaticAberration.aberrationAmount = gameState.chromaticPulse;
+      gameState.chromaticPulse *= Math.pow(0.015, realDt);
+    } else {
+      gameState.chromaticPulse = 0;
+      renderPipeline.chromaticAberration.aberrationAmount = 0;
+    }
+  }
 
-  if (gameState.screen === 'battle') {
+  for (const anim of stageAnimNodes) {
+    if (anim.rotY) anim.node.rotation.y += simDt * anim.rotY;
+    if (anim.rotZ) anim.node.rotation.z += simDt * anim.rotZ;
+    if (anim.bobY) anim.node.position.y = anim.baseY + Math.sin(menuClock * 0.9 + anim.phase) * anim.bobY;
+  }
+
+  if (gameState.screen !== 'battle') {
+    for (const sf of showcaseFighters) {
+      sf.animTime += realDt;
+      sf.animate(realDt);
+      sf.syncTransform();
+    }
+  } else {
     const padHeld = pollGamepad();
     syncPlayerHeldInputs(padHeld);
 
@@ -1806,7 +2566,6 @@ function animate(now) {
       netManager.sendGuestInput(getLocalFighter());
       updateDangerEdgeIndicators();
     } else if (!gameState.gameOver) {
-      // Feed remote human inputs on Host
       if (netManager.isHost()) {
         for (const f of activeFighters) {
           if (f.slotIndex > 0 && lobbyState.slots[f.slotIndex].type === 'human') {
@@ -1814,11 +2573,9 @@ function animate(now) {
           }
         }
       }
-      // Update CPUs
       for (const ai of cpuControllers) {
         ai.update(simDt, activeFighters, currentStage);
       }
-      // Update all active fighters (each handles its own individual hitstop)
       for (const f of activeFighters) {
         f.update(simDt, activeFighters, currentStage);
       }
@@ -1837,11 +2594,137 @@ function animate(now) {
 
   updateVFX(simDt);
   updateCamera(realDt * (gameState.finishZoomTimer > 0 ? 2.4 : 1.0));
-  renderer.render(scene, camera);
-}
+  scene.render();
+});
 
-// Initialize initial background stage preview & start render loop
-window.onload = function () {
+// -----------------------------------------------------------------------------
+// 13. REAL-TIME GRAPHICS TUNER (F8 or button) — SYNCED WITH graphics.json
+// -----------------------------------------------------------------------------
+let syncGraphicsTunerUI = null;
+
+(function initGraphicsTuner() {
+  const sliders = [
+    { key: 'glowIntensity',  label: 'Glow 強さ',       min: 0,    max: 1.2,  step: 0.02 },
+    { key: 'bloomWeight',    label: 'Bloom 強さ',      min: 0,    max: 0.8,  step: 0.02 },
+    { key: 'bloomThreshold', label: 'Bloom しきい値',  min: 0.4,  max: 1.8,  step: 0.05 },
+    { key: 'exposure',       label: '露出 (明るさ)',   min: 0.5,  max: 1.6,  step: 0.02 },
+    { key: 'contrast',       label: 'コントラスト',    min: 0.8,  max: 1.6,  step: 0.02 },
+    { key: 'envIntensity',   label: '環境反射 (IBL)',  min: 0,    max: 2.0,  step: 0.05 },
+    { key: 'hemiIntensity',  label: '全体光 (Hemi)',   min: 0.2,  max: 1.8,  step: 0.05 },
+    { key: 'keyIntensity',   label: '主光 (Key)',      min: 0.5,  max: 3.0,  step: 0.05 },
+    { key: 'rimIntensity',   label: '輪郭光 (Rim)',    min: 0,    max: 2.5,  step: 0.05 }
+  ];
+
+  const toggleBtn = document.createElement('button');
+  toggleBtn.id = 'btn-tuner-toggle';
+  toggleBtn.textContent = '🎨 画質調整 (F8)';
+  toggleBtn.className = 'fixed bottom-2 left-2 z-50 px-2.5 py-1.5 rounded-xl bg-slate-900/85 hover:bg-slate-800 border border-cyan-400/50 text-cyan-200 text-[11px] font-bold backdrop-blur-md shadow-lg transition active:scale-95';
+  document.body.appendChild(toggleBtn);
+
+  const panel = document.createElement('div');
+  panel.id = 'gfx-tuner-panel';
+  panel.className = 'hidden fixed bottom-11 left-2 z-50 w-72 max-h-[70vh] overflow-y-auto custom-scroll rounded-2xl bg-slate-950/92 border border-slate-600/70 p-3 shadow-2xl backdrop-blur-md text-xs text-slate-100';
+
+  const inputs = {};
+  const valLabels = {};
+  const initialSnapshot = { ...currentGraphicsConfig };
+
+  panel.innerHTML = `
+    <div class="flex items-center justify-between mb-2 pb-1.5 border-b border-slate-700/70">
+      <span class="font-black text-cyan-300 tracking-wide">🎨 PBR / GLOW TUNER</span>
+      <button id="tuner-close" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[10px]">✕</button>
+    </div>
+    <div class="grid grid-cols-3 gap-1 mb-2.5">
+      <button data-preset="calm" class="py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] font-bold text-cyan-200">目に優しい</button>
+      <button data-preset="crisp" class="py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] font-bold text-amber-200">くっきり</button>
+      <button data-preset="neon" class="py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] font-bold text-fuchsia-200">ネオン強め</button>
+    </div>
+    <div id="tuner-rows" class="space-y-2"></div>
+    <div class="flex gap-1.5 mt-3 pt-2 border-t border-slate-700/70">
+      <button id="tuner-copy" class="flex-1 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-black text-[11px] transition">JSONをコピー</button>
+      <button id="tuner-reset" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-[11px] transition">初期値</button>
+    </div>
+  `;
+  document.body.appendChild(panel);
+
+  const rowsEl = panel.querySelector('#tuner-rows');
+  sliders.forEach((s) => {
+    const row = document.createElement('div');
+    row.innerHTML = `
+      <div class="flex items-center justify-between text-[10px] mb-0.5">
+        <span class="text-slate-300 font-semibold">${s.label}</span>
+        <span id="tval-${s.key}" class="font-mono text-cyan-300">${Number(currentGraphicsConfig[s.key]).toFixed(2)}</span>
+      </div>
+      <input id="tinp-${s.key}" type="range" min="${s.min}" max="${s.max}" step="${s.step}" value="${currentGraphicsConfig[s.key]}"
+        class="w-full h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-cyan-400" />
+    `;
+    rowsEl.appendChild(row);
+    const inp = row.querySelector(`#tinp-${s.key}`);
+    const valEl = row.querySelector(`#tval-${s.key}`);
+    inputs[s.key] = inp;
+    valLabels[s.key] = valEl;
+
+    inp.addEventListener('input', () => {
+      const next = { [s.key]: parseFloat(inp.value) };
+      applyGraphicsConfig(next);
+      valEl.textContent = currentGraphicsConfig[s.key].toFixed(2);
+    });
+  });
+
+  syncGraphicsTunerUI = () => {
+    sliders.forEach((s) => {
+      inputs[s.key].value = currentGraphicsConfig[s.key];
+      valLabels[s.key].textContent = Number(currentGraphicsConfig[s.key]).toFixed(2);
+    });
+  };
+
+  const PRESETS = {
+    calm:  { glowIntensity: 0.14, bloomWeight: 0.06, bloomThreshold: 1.15, exposure: 0.94, contrast: 1.04, envIntensity: 0.95, hemiIntensity: 0.98, keyIntensity: 1.75, rimIntensity: 0.75 },
+    crisp: { glowIntensity: 0.22, bloomWeight: 0.12, bloomThreshold: 1.05, exposure: 1.02, contrast: 1.12, envIntensity: 1.15, hemiIntensity: 0.88, keyIntensity: 2.15, rimIntensity: 1.10 },
+    neon:  { glowIntensity: 0.52, bloomWeight: 0.26, bloomThreshold: 0.82, exposure: 1.08, contrast: 1.14, envIntensity: 1.25, hemiIntensity: 0.72, keyIntensity: 2.20, rimIntensity: 1.55 }
+  };
+
+  panel.querySelectorAll('button[data-preset]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const p = PRESETS[btn.dataset.preset];
+      if (!p) return;
+      applyGraphicsConfig(p);
+      syncGraphicsTunerUI();
+    });
+  });
+
+  panel.querySelector('#tuner-reset').addEventListener('click', () => {
+    applyGraphicsConfig(initialSnapshot);
+    syncGraphicsTunerUI();
+  });
+
+  panel.querySelector('#tuner-copy').addEventListener('click', (e) => {
+    const out = JSON.stringify(currentGraphicsConfig, null, 2);
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(out).catch(() => {});
+    }
+    const orig = e.currentTarget.textContent;
+    e.currentTarget.textContent = 'コピー完了!';
+    setTimeout(() => { e.currentTarget.textContent = orig; }, 1200);
+  });
+
+  const togglePanel = () => panel.classList.toggle('hidden');
+  toggleBtn.addEventListener('click', togglePanel);
+  panel.querySelector('#tuner-close').addEventListener('click', togglePanel);
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'F8') {
+      e.preventDefault();
+      togglePanel();
+    }
+  });
+})();
+
+// -----------------------------------------------------------------------------
+// 14. INITIALIZE (Load graphics.json -> Build Stage -> Spawn Showcase)
+// -----------------------------------------------------------------------------
+window.addEventListener('load', async () => {
+  await loadGraphicsConfig();
+  if (syncGraphicsTunerUI) syncGraphicsTunerUI();
   buildStage(lobbyState.stageId);
-  requestAnimationFrame(animate);
-};
+  rebuildShowcaseFighters();
+});

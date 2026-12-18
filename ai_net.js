@@ -1,5 +1,6 @@
 // =============================================================================
 // ai_net.js : 4人乱闘対応 3段階CPU AI & スター型WebRTC(PeerJS)接続・ロビー管理
+//             (Babylon.js PBR Edition)
 // =============================================================================
 
 class CPUController {
@@ -44,7 +45,6 @@ class CPUController {
     for (const f of allFighters) {
       if (!f || f === this.cpu || f.eliminated || f.state === 'respawn') continue;
       const dist = Math.hypot(f.x - this.cpu.x, f.y - this.cpu.y);
-      // Slightly prefer closer & higher-damage opponents
       const score = dist - f.damage * 0.015;
       if (score < bestScore) {
         bestScore = score;
@@ -70,7 +70,6 @@ class CPUController {
     if (this.attackCooldown > 0) this.attackCooldown -= dt;
     if (this.airJumpCooldown > 0) this.airJumpCooldown -= dt;
 
-    // Maintain continuous Down input during platform drop-through (clears 4-frame buffer)
     if (this.downHoldTimer > 0) {
       this.downHoldTimer -= dt;
       c.input.down = true;
@@ -176,13 +175,11 @@ class CPUController {
         c.isDashing = !!(c.grounded && absDx > 3.6 && Math.random() < p.dashChance);
       } else {
         c.isDashing = false;
-        // Deadzone (0.42) prevents rapid left/right jitter when directly above/below target
         if (absDx > 0.42) {
           c.facing = dx >= 0 ? 1 : -1;
         }
       }
 
-      // Climb to higher platforms (both ground jump and mid-air jump if still below target)
       if (dy > 1.55) {
         if (c.grounded) {
           this.wantJump = true;
@@ -193,7 +190,6 @@ class CPUController {
         }
       }
 
-      // Drop through pass-through platform reliably by holding Down for 0.16s
       if (dy < -1.35 && c.grounded && c.y > stage.main.top + 0.2 && this.downHoldTimer <= 0) {
         c.input.down = true;
         c.input.downPressed = true;
@@ -267,12 +263,9 @@ class StarWebRTCManager {
     this.active = false;
     this.isMatchLocked = false;
 
-    // Host maintains up to 3 connections keyed by slotIndex (1, 2, 3)
     this.hostConns = new Map();
-    // Guest maintains 1 connection to host
     this.guestConn = null;
 
-    // Host-side per-slot remote input queues
     this.remoteInputs = {
       1: createEmptyRemoteInput(),
       2: createEmptyRemoteInput(),
@@ -283,7 +276,6 @@ class StarWebRTCManager {
     this.guestProjectileMeshes = [];
     this.lobbyHeartbeatTimer = null;
 
-    // Callbacks injected by main.js
     this.onLobbyUpdated = null;
     this.onStartMatch = null;
     this.onBackToLobby = null;
@@ -309,7 +301,6 @@ class StarWebRTCManager {
     }
   }
 
-  // Enter room: First user becomes Host (slot 0), subsequent users join as Guest (slots 1..3)
   enterRoom(roomCode, onStatus, onJoinedLobby, onError) {
     this.cleanup();
     this.roomCode = roomCode;
@@ -331,7 +322,6 @@ class StarWebRTCManager {
       this.active = true;
       this.isMatchLocked = false;
 
-      // Initialize online lobby with Host in Slot 0, others OFF (waiting for guests or CPU)
       lobbyState.stageId = lobbyState.stageId || 'battlefield';
       lobbyState.slots = [
         { slot: 0, type: 'human', label: '1P (HOST)', charId: 'balanced', cpuDiff: 'STRONG', connected: true },
@@ -342,7 +332,6 @@ class StarWebRTCManager {
 
       hostPeer.on('connection', (conn) => this.handleHostIncomingConnection(conn));
 
-      // Periodically sync lobby state so late/dropped UDP packets recover automatically
       this.lobbyHeartbeatTimer = setInterval(() => {
         if (this.isHost() && gameState.screen === 'lobby') {
           this.broadcastLobbyState();
@@ -391,7 +380,6 @@ class StarWebRTCManager {
         return;
       }
 
-      // Prefer 'off' slots first, then 'cpu' slots if room has human openings
       let openSlot = lobbyState.slots.findIndex((s, idx) => idx > 0 && s.type === 'off');
       if (openSlot === -1) {
         openSlot = lobbyState.slots.findIndex((s, idx) => idx > 0 && s.type === 'cpu');
@@ -417,7 +405,6 @@ class StarWebRTCManager {
     };
 
     conn.on('open', () => {
-      // Wait briefly for hello or assign immediately
       tryAssign();
     });
 
@@ -455,7 +442,6 @@ class StarWebRTCManager {
         this.broadcastLobbyState();
         if (this.onLobbyUpdated) this.onLobbyUpdated();
       } else if (gameState.screen === 'battle') {
-        // In-match disconnect: eliminate disconnected fighter so remaining players can keep playing
         const f = activeFighters.find((ft) => ft.slotIndex === assignedSlot);
         if (f && !f.eliminated) {
           f.eliminate();
@@ -532,7 +518,6 @@ class StarWebRTCManager {
       } else if (msg.t === 'rematch') {
         if (this.onRematch) this.onRematch(false);
       } else if (msg.t === 'st') {
-        // Auto-recover if guest missed 'start' packet
         if (gameState.screen !== 'battle' && this.onStartMatch) {
           if (msg.lb) {
             lobbyState.stageId = msg.lb.stageId;
@@ -578,7 +563,6 @@ class StarWebRTCManager {
     this.isMatchLocked = true;
     const payload = { t: 'start', lobby: lobbyState };
     this.broadcast(payload);
-    // Send a quick duplicate to guard against single UDP drop
     setTimeout(() => { if (this.isHost() && gameState.screen === 'battle') this.broadcast(payload); }, 120);
   }
 
@@ -668,7 +652,6 @@ class StarWebRTCManager {
 
   sendHostState() {
     if (!this.isHost()) return;
-    // Only send data for active fighters (e.g. 2 players when only 2 are playing)
     const fightersData = activeFighters.map((f) => f.serializeState());
     const projData = projectiles.map((p) => ({
       x: Math.round(p.x * 100) / 100,
@@ -725,23 +708,39 @@ class StarWebRTCManager {
     }
   }
 
+  // Babylon.js glowing dual-core plasma spheres for guest rendering
   syncGuestProjectiles(list) {
+    if (typeof scene === 'undefined' || !scene) return;
+
     while (this.guestProjectileMeshes.length < list.length) {
-      const geo = new THREE.SphereGeometry(1, 12, 12);
-      const mat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
-      const mesh = new THREE.Mesh(geo, mat);
-      scene.add(mesh);
-      this.guestProjectileMeshes.push(mesh);
+      const idx = this.guestProjectileMeshes.length;
+      const outer = BABYLON.MeshBuilder.CreateSphere(`guest_proj_${idx}`, { diameter: 2, segments: 14 }, scene);
+      const outerMat = new BABYLON.StandardMaterial(`guest_proj_mat_${idx}`, scene);
+      outerMat.disableLighting = true;
+      outerMat.emissiveColor = hexToColor3(0x38bdf8);
+      outerMat.alpha = 0.85;
+      outer.material = outerMat;
+
+      const core = BABYLON.MeshBuilder.CreateSphere(`guest_proj_core_${idx}`, { diameter: 1.08, segments: 10 }, scene);
+      const coreMat = new BABYLON.StandardMaterial(`guest_proj_coreMat_${idx}`, scene);
+      coreMat.disableLighting = true;
+      coreMat.emissiveColor = new BABYLON.Color3(1, 1, 1);
+      core.material = coreMat;
+      core.parent = outer;
+
+      outer.setEnabled(false);
+      this.guestProjectileMeshes.push({ mesh: outer, mat: outerMat, core, coreMat });
     }
+
     for (let i = 0; i < this.guestProjectileMeshes.length; i++) {
-      const mesh = this.guestProjectileMeshes[i];
+      const item = this.guestProjectileMeshes[i];
       if (i < list.length) {
-        mesh.visible = true;
-        mesh.position.set(list[i].x, list[i].y, 0.1);
-        mesh.scale.setScalar(list[i].r || 0.28);
-        mesh.material.color.setHex(list[i].c || 0x38bdf8);
+        item.mesh.setEnabled(true);
+        item.mesh.position.set(list[i].x, list[i].y, 0.12);
+        item.mesh.scaling.setAll(list[i].r || 0.28);
+        item.mat.emissiveColor = hexToColor3(list[i].c || 0x38bdf8).scale(1.4);
       } else {
-        mesh.visible = false;
+        item.mesh.setEnabled(false);
       }
     }
   }
