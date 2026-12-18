@@ -22,6 +22,11 @@
       -webkit-touch-callout: none;
       touch-action: manipulation;
     }
+    #title-overlay,
+    #lobby-overlay,
+    #lobby-overlay * {
+    touch-action: pan-y;
+    }
     html, body {
       margin: 0;
       padding: 0;
@@ -274,7 +279,7 @@
   <!-- ========================================================================= -->
   <!-- SCREEN 1: CINEMATIC 3D-BACKED TITLE OVERLAY                               -->
   <!-- ========================================================================= -->
-  <div id="title-overlay" class="fixed inset-0 z-30 flex flex-col lg:flex-row items-center lg:items-end justify-between p-4 sm:p-8 lg:p-10 overflow-y-auto custom-scroll pointer-events-none">
+  <div id="title-overlay" class="fixed inset-0 z-30 flex flex-col lg:flex-row items-center lg:items-end justify-between gap-3 p-4 sm:p-8 lg:p-10 overflow-y-auto overscroll-contain custom-scroll" style="touch-action: pan-y; -webkit-overflow-scrolling: touch;">
     <!-- Left / Top Hero Branding (leaves center 3D stage & fighters visible!) -->
     <div class="w-full lg:w-auto text-center lg:text-left mt-2 lg:mb-4 pointer-events-auto">
       <div class="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-slate-950/75 border border-cyan-400/50 backdrop-blur-md mb-2 shadow-lg">
@@ -374,7 +379,7 @@
   <!-- ========================================================================= -->
   <!-- SCREEN 2: LIVE 3D SHOWCASE LOBBY (CHARACTER & STAGE SELECT)               -->
   <!-- ========================================================================= -->
-  <div id="lobby-overlay" class="hidden fixed inset-0 z-30 flex flex-col justify-between p-2.5 sm:p-4 overflow-y-auto custom-scroll pointer-events-none">
+  <div id="lobby-overlay" class="hidden fixed inset-0 z-30 flex flex-col justify-start gap-2.5 p-2.5 sm:p-4 overflow-y-auto overscroll-contain custom-scroll" style="touch-action: pan-y; -webkit-overflow-scrolling: touch;">
     <!-- Top Header Bar (Transparent around center so 3D fighters stand out!) -->
     <div class="max-w-6xl w-full mx-auto glass-panel rounded-2xl border border-slate-600/50 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 pointer-events-auto">
       <div class="flex items-center gap-2.5">
@@ -399,7 +404,7 @@
     </div>
 
     <!-- Middle Transparent Viewport Spacer (Lets the 3D Stage & Fighters breathe!) -->
-    <div class="min-h-[110px] sm:min-h-[180px] lg:min-h-[220px] flex-1 pointer-events-none"></div>
+    <div class="min-h-[40px] sm:min-h-[110px] lg:min-h-[180px] max-[900px]:min-h-[24px] flex-1"></div>
 
     <!-- Bottom Selection Deck -->
     <div class="max-w-6xl w-full mx-auto glass-panel rounded-3xl border border-slate-600/50 p-3 sm:p-4 pointer-events-auto">
